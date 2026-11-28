@@ -4,7 +4,7 @@ from collections.abc import Callable
 class SistemaAgua:
     DURACION_S = 6
 
-    def __init__(self, enviar: Callable[[str], None]):
+    def __init__(self, enviar: Callable[[str], bool]):
         self._enviar = enviar
 
     def probar(self) -> None:

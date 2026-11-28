@@ -94,15 +94,16 @@ class ConexionSerial:
         if self._serial.write(datos) != len(datos):
             raise OSError("Escritura serial incompleta.")
 
-    def enviar(self, comando: str) -> None:
+    def enviar(self, comando: str) -> bool:
         if self.estado is not EstadoConexion.CONECTADO:
-            return
+            return False
         try:
             self._escribir(comando)
         except OSError:
             self._perder_conexion()
-        else:
-            self.registrar(f"> {comando}")
+            return False
+        self.registrar(f"> {comando}")
+        return True
 
     def sondear(self) -> None:
         if self.estado is EstadoConexion.RECONECTANDO:

@@ -1,9 +1,12 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import os
+from queue import Empty
 
+from .arduino_virtual import ConexionArduinoVirtual
 from .carro import Carro
 from .conexion_serial import ConexionSerial, EstadoConexion, PUERTO_PREDETERMINADO
+from .pagos import EstadoPago, OperacionPago, PRODUCTOS, StripeCheckout
 from .sistema_agua import SistemaAgua
 
 
@@ -42,18 +45,26 @@ BORDER_COLOR = "#C8D6CE"     # Borde sutil
 
 
 class BandaDualApp:
-    def __init__(self, root):
+    def __init__(self, root, *, arduino_virtual=False):
         self.root = root
         self.root.title(f"{COMPANY_NAME} - BEAR AND PROUD")
         self.root.geometry("800x480")
         self.root.configure(bg=BG_MAIN)
         self.root.bind("<Escape>", lambda e: self.root.attributes("-fullscreen", False))
 
-        self.conexion = ConexionSerial(self.process_line, self.update_connection, self.write_terminal)
+        self.arduino_virtual = arduino_virtual
+        if arduino_virtual:
+            self.root.title(f"{self.root.title()} — Arduino virtual")
+        clase_conexion = ConexionArduinoVirtual if arduino_virtual else ConexionSerial
+        self.conexion = clase_conexion(self.process_line, self.update_connection, self.write_terminal)
+        self.pago = None
+        self.pedido_en_curso = False
+        self.cerrando = False
         self.carro = Carro(self.conexion.enviar)
         self.agua = SistemaAgua(self.conexion.enviar)
         self.pwm_var = tk.IntVar(value=135)
         self.auto_return_var = tk.BooleanVar(value=True)
+        self.stripe_enabled_var = tk.BooleanVar(value=False)
         self.pending_speed_job = None
         self.current_view = "USER"
         self.logo_img = None
@@ -314,14 +325,9 @@ class BandaDualApp:
         stations_btn_row = tk.Frame(action_card, bg=BG_CARD)
         stations_btn_row.pack(expand=True, fill="x", padx=20)
 
-        station_titles = {
-            4: ("ESTACIÓN 4", "Proteína 1  •  ▶ Preparar"),
-            3: ("ESTACIÓN 3", "Proteína 2  •  ▶ Preparar"),
-            2: ("ESTACIÓN 2", "Proteína 3  •  ▶ Preparar")
-        }
-
-        for st in [4, 3, 2]:
-            main_t, sub_t = station_titles[st]
+        for numero, (estacion, producto) in enumerate(PRODUCTOS.items(), start=1):
+            main_t = f"ESTACIÓN {estacion}"
+            sub_t = f"Proteína {numero}  •  {producto.precio}"
             btn = tk.Button(
                 stations_btn_row,
                 text=f"{main_t}\n{sub_t}",
@@ -329,7 +335,7 @@ class BandaDualApp:
                 bg=PRIMARY, fg="white",
                 activebackground=HEADER_DARK, activeforeground=NEON_GREEN,
                 height=3, relief="flat", cursor="hand2",
-                command=lambda n=st: self.carro.iniciar_pedido(n)
+                command=lambda n=estacion: self.handle_station_click(n)
             )
             btn.pack(side="left", expand=True, fill="x", padx=10)
 
@@ -352,6 +358,124 @@ class BandaDualApp:
             padx=25, pady=10, relief="flat", cursor="hand2",
             command=self.carro.detener
         ).pack(side="right", expand=True, fill="x", padx=(10, 0))
+
+    def handle_station_click(self, estacion):
+        if self.pago is not None or self.cerrando:
+            return
+        if self.pedido_en_curso:
+            messagebox.showinfo("Pedido en curso", "Espera a que termine la preparación.", parent=self.root)
+            return
+        if self.conexion.estado is not EstadoConexion.CONECTADO:
+            messagebox.showwarning("Máquina desconectada", "Conecta el Arduino desde Admin.", parent=self.root)
+            return
+        if not self.stripe_enabled_var.get():
+            self.iniciar_pedido(estacion)
+            return
+        try:
+            checkout = StripeCheckout(arduino_virtual=self.arduino_virtual)
+            import qrcode
+            from PIL import ImageTk
+        except ImportError:
+            messagebox.showerror("Pago QR", "Instala las dependencias de requirements.txt.", parent=self.root)
+            return
+        except ValueError as error:
+            messagebox.showerror("Pago QR", str(error), parent=self.root)
+            return
+
+        producto = PRODUCTOS[estacion]
+        self.pago = OperacionPago(checkout, producto)
+        win = tk.Toplevel(self.root)
+        win.title(f"Pago QR - {COMPANY_NAME}")
+        win.transient(self.root)
+        x = max(0, self.root.winfo_rootx() + (self.root.winfo_width() - 380) // 2)
+        y = max(0, self.root.winfo_rooty() + (self.root.winfo_height() - 430) // 2)
+        win.geometry(f"380x430+{x}+{y}")
+        win.configure(bg=BG_CARD)
+        win.grab_set()
+
+        tk.Label(
+            win, text=f"{COMPANY_NAME}  •  PAGO CON QR",
+            font=("Arial", 11, "bold"), bg=HEADER_DARK, fg=NEON_GREEN, pady=12,
+        ).pack(fill="x")
+        tk.Label(
+            win, text=producto.nombre, font=("Arial", 12, "bold"), bg=BG_CARD, fg=TEXT_DARK,
+        ).pack(pady=(12, 2))
+        tk.Label(
+            win, text=f"Total a Pagar: {producto.precio} USD",
+            font=("Arial", 16, "bold"), bg=BG_CARD, fg=PRIMARY,
+        ).pack(pady=(0, 8))
+        qr = tk.Label(win, text="Generando código QR...", bg=BG_CARD, fg=TEXT_MUTED)
+        qr.pack(expand=True)
+        estado = tk.Label(
+            win, text="Conectando con Stripe...", bg=NEON_SOFT, fg=PRIMARY_DARK, pady=6,
+        )
+        estado.pack(fill="x", padx=20, pady=6)
+
+        def cancelar():
+            self.pago.cancelar()
+            qr.config(image="", text="")
+            estado.config(text="Cerrando la sesión de pago...")
+            boton_cancelar.config(state="disabled")
+
+        def revisar_pago():
+            try:
+                evento, valor = self.pago.mensajes.get_nowait()
+            except Empty:
+                if self.pago.cancelado.is_set():
+                    cancelar()
+                self.root.after(100, revisar_pago)
+                return
+
+            if evento == "fin":
+                cancelado = self.pago.cancelado.is_set()
+                self.pago = None
+                win.destroy()
+                self.finalizar_pago(estacion, *valor, cancelado=cancelado)
+                if self.cerrando:
+                    self.cerrar_ventana()
+                return
+
+            if not self.pago.cancelado.is_set():
+                codigo = qrcode.QRCode(box_size=1, border=4)
+                codigo.add_data(valor)
+                codigo.make(fit=True)
+                codigo.box_size = max(1, 245 // (codigo.modules_count + 8))
+                qr.image = ImageTk.PhotoImage(codigo.make_image().get_image())
+                qr.config(image=qr.image, text="")
+                estado.config(text="Escanea el QR con tu celular para pagar")
+            self.root.after(100, revisar_pago)
+
+        boton_cancelar = tk.Button(
+            win, text="Cancelar Operación", command=cancelar, relief="flat",
+            bg="#E2E8F0", fg=TEXT_DARK, padx=16, pady=6,
+        )
+        boton_cancelar.pack(pady=(4, 14))
+        win.protocol("WM_DELETE_WINDOW", cancelar)
+        self.pago.iniciar()
+        self.root.after(100, revisar_pago)
+
+    def iniciar_pedido(self, estacion):
+        self.pedido_en_curso = self.carro.iniciar_pedido(estacion)
+        return self.pedido_en_curso
+
+    def finalizar_pago(self, estacion, sesion_id, estado, *, cancelado):
+        if estado is EstadoPago.PAGADO:
+            self.write_terminal(f"Pago confirmado ({PRODUCTOS[estacion].precio}). Sesión {sesion_id}")
+            if not cancelado and not self.cerrando and self.iniciar_pedido(estacion):
+                return
+            mensaje = "Pago confirmado, pero no se inició la preparación. Solicita asistencia."
+        elif estado is EstadoPago.INCIERTO:
+            mensaje = "No se pudo confirmar el estado del pago. Solicita asistencia antes de volver a pagar."
+        elif estado is EstadoPago.ERROR:
+            mensaje = "No se pudo abrir Stripe Checkout. Revisa la configuración y la conexión."
+        else:
+            if not cancelado:
+                messagebox.showinfo("Pago QR", "El código QR ha expirado.", parent=self.root)
+            return
+        self.write_terminal(f"{mensaje} {sesion_id}".rstrip())
+        if sesion_id:
+            mensaje += f"\nReferencia: {sesion_id}"
+        messagebox.showwarning("Pago QR", mensaje, parent=self.root)
 
     def highlight_step(self, active_key):
         for key, lbl in self.step_labels.items():
@@ -403,6 +527,10 @@ class BandaDualApp:
 
         self.connection_status = tk.Label(conn, text="Desconectado", bg=BG_CARD, fg=TEXT_MUTED, font=("Arial", 9, "bold"))
         self.connection_status.grid(row=0, column=4, padx=10)
+
+        ttk.Checkbutton(
+            conn, text="Cobro QR Stripe", variable=self.stripe_enabled_var,
+        ).grid(row=0, column=5, padx=5)
 
         diag_frame = tk.LabelFrame(
             self.admin_frame, text="Sensores IR en Vivo (Orden físico: 5 → 4 → 3 → 2 → 1)",
@@ -503,7 +631,9 @@ class BandaDualApp:
         conectado = estado is EstadoConexion.CONECTADO
         transitorio = estado in (EstadoConexion.CONECTANDO, EstadoConexion.RECONECTANDO)
         color = SUCCESS if conectado else "#D97706" if transitorio else DANGER
-        etiqueta = f"{estado.value} ({detalle})" if conectado or transitorio else estado.value
+        etiqueta = estado.value
+        if conectado or transitorio:
+            etiqueta += " (Virtual)" if self.arduino_virtual else f" ({detalle})"
         self.connection_status.config(text=etiqueta, fg=color)
         self.connect_btn.config(
             text="Desconectar" if conectado or transitorio else "Conectar",
@@ -515,6 +645,8 @@ class BandaDualApp:
             bg=PRIMARY if conectado else color,
         )
         if not conectado:
+            if self.pago is not None:
+                self.pago.cancelar()
             self.cancel_speed_job()
             self.carro.sensores_ir.clear()
             for lbl, title in self.sensor_widgets.values():
@@ -573,14 +705,17 @@ class BandaDualApp:
             self.highlight_step("STEP_RET")
             self.user_status_lbl.config(text=line.upper(), fg=PRIMARY)
         elif "CICLO COMPLETADO" in line or "LISTO:" in line or "FINALIZADO" in line:
+            self.pedido_en_curso = False
             self.highlight_step(None)
             self.user_pump_badge.config(text="[AGUA] BASE AGUA: LISTA", bg=NEON_SOFT, fg=PRIMARY_DARK)
             self.user_status_lbl.config(text=f"BATIDO LISTO — {line.upper()}", fg=SUCCESS)
         elif "ERROR:" in line:
+            self.pedido_en_curso = False
             self.highlight_step(None)
             self.user_pump_badge.config(text="[AGUA] BASE AGUA: LISTA", bg=NEON_SOFT, fg=PRIMARY_DARK)
             self.user_status_lbl.config(text=f"ERROR: {line}", fg=DANGER)
         elif "detenido" in line:
+            self.pedido_en_curso = False
             self.highlight_step(None)
             self.user_pump_badge.config(text="[AGUA] BOMBA DETENIDA", bg="#FEE2E2", fg=DANGER)
             self.user_status_lbl.config(text="[STOP] SISTEMA DETENIDO POR EMERGENCIA", fg=DANGER)
@@ -592,14 +727,19 @@ class BandaDualApp:
         self.terminal.config(state="disabled")
 
     def on_close(self):
-        self.root.after_cancel(self.poll_job)
-        self.cancel_speed_job()
+        self.cerrando = True
         self.carro.detener()
         self.conexion.desconectar()
+        if self.pago is None:
+            self.cerrar_ventana()
+
+    def cerrar_ventana(self):
+        self.root.after_cancel(self.poll_job)
+        self.cancel_speed_job()
         self.root.destroy()
 
 
-def main():
+def main(*, arduino_virtual=False):
     root = tk.Tk()
-    BandaDualApp(root)
+    BandaDualApp(root, arduino_virtual=arduino_virtual)
     root.mainloop()

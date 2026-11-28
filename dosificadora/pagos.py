@@ -1,0 +1,140 @@
+from dataclasses import dataclass
+from enum import Enum
+from os import getenv
+from queue import SimpleQueue
+from threading import Event, Thread
+from time import monotonic
+from urllib.parse import urlparse
+
+
+@dataclass(frozen=True)
+class Producto:
+    nombre: str
+    centavos: int
+
+    @property
+    def precio(self) -> str:
+        return f"${self.centavos / 100:.2f}"
+
+
+PRODUCTOS = {
+    4: Producto("Batido Proteína 1 (Estación 4)", 350),
+    3: Producto("Batido Proteína 2 (Estación 3)", 400),
+    2: Producto("Batido Proteína 3 (Estación 2)", 450),
+}
+
+
+class EstadoPago(Enum):
+    PENDIENTE = "pendiente"
+    PAGADO = "pagado"
+    CERRADO = "cerrado"
+    INCIERTO = "incierto"
+    ERROR = "error"
+
+
+class StripeCheckout:
+    def __init__(self, *, arduino_virtual: bool = False):
+        import stripe
+
+        clave = getenv("UKUMARI_STRIPE_SECRET_KEY", "").strip()
+        prefijos = ("sk_test_", "rk_test_") if arduino_virtual else (
+            "sk_test_", "rk_test_", "sk_live_", "rk_live_",
+        )
+        if not clave.startswith(prefijos):
+            raise ValueError("Configura UKUMARI_STRIPE_SECRET_KEY. El Arduino virtual solo admite claves de prueba.")
+
+        self._success_url = self._url("UKUMARI_STRIPE_SUCCESS_URL")
+        self._cancel_url = self._url("UKUMARI_STRIPE_CANCEL_URL")
+        cliente = stripe.StripeClient(
+            clave, http_client=stripe.RequestsClient(timeout=8), max_network_retries=1,
+        )
+        self._sesiones = cliente.v1.checkout.sessions
+        self._stripe_error = stripe.StripeError
+
+    @staticmethod
+    def _url(variable: str) -> str:
+        url = getenv(variable, "").strip()
+        partes = urlparse(url)
+        if partes.scheme != "https" or not partes.hostname:
+            raise ValueError(f"Configura {variable} con una URL HTTPS.")
+        return url
+
+    def crear(self, producto: Producto) -> tuple[str, str]:
+        sesion = self._sesiones.create({
+            "mode": "payment",
+            "payment_method_types": ["card"],
+            "line_items": [{
+                "price_data": {
+                    "currency": "usd",
+                    "product_data": {"name": producto.nombre},
+                    "unit_amount": producto.centavos,
+                },
+                "quantity": 1,
+            }],
+            "success_url": self._success_url,
+            "cancel_url": self._cancel_url,
+        })
+        return sesion.id, sesion.url
+
+    def consultar(self, sesion_id: str, producto: Producto) -> EstadoPago:
+        sesion = self._sesiones.retrieve(sesion_id)
+        if sesion.payment_status == "paid":
+            if sesion.currency == "usd" and sesion.amount_total == producto.centavos:
+                return EstadoPago.PAGADO
+            return EstadoPago.INCIERTO
+        if sesion.status == "expired":
+            return EstadoPago.CERRADO
+        return EstadoPago.PENDIENTE
+
+    def cerrar(self, sesion_id: str, producto: Producto) -> EstadoPago:
+        try:
+            self._sesiones.expire(sesion_id)
+        except self._stripe_error:
+            # El cliente puede haber pagado justo antes de la expiración.
+            estado = self.consultar(sesion_id, producto)
+            return EstadoPago.INCIERTO if estado is EstadoPago.PENDIENTE else estado
+        return EstadoPago.CERRADO
+
+
+class OperacionPago:
+    """Mantiene una sesión de Checkout. Tkinter recibe resultados por una cola."""
+
+    def __init__(self, checkout: StripeCheckout, producto: Producto):
+        self.checkout = checkout
+        self.producto = producto
+        self.mensajes: SimpleQueue[tuple[str, object]] = SimpleQueue()
+        self.cancelado = Event()
+
+    def iniciar(self) -> None:
+        Thread(target=self._ejecutar, daemon=True).start()
+
+    def cancelar(self) -> None:
+        self.cancelado.set()
+
+    def _ejecutar(self) -> None:
+        try:
+            sesion_id, url = self.checkout.crear(self.producto)
+        except Exception:
+            # No se vuelcan excepciones de Stripe que puedan incluir datos sensibles.
+            self.mensajes.put(("fin", ("", EstadoPago.ERROR)))
+            return
+
+        if url and not self.cancelado.is_set():
+            self.mensajes.put(("qr", url))
+
+        estado = EstadoPago.PENDIENTE
+        limite = monotonic() + 180
+        while url and monotonic() < limite and not self.cancelado.wait(2):
+            try:
+                estado = self.checkout.consultar(sesion_id, self.producto)
+            except Exception:
+                continue
+            if estado is not EstadoPago.PENDIENTE:
+                break
+
+        if estado is EstadoPago.PENDIENTE:
+            try:
+                estado = self.checkout.cerrar(sesion_id, self.producto)
+            except Exception:
+                estado = EstadoPago.INCIERTO
+        self.mensajes.put(("fin", (sesion_id, estado)))

@@ -21,14 +21,14 @@ class CarroCiclo(Protocol):
 class Carro:
     """Control serial del transporte y estado de los IR por estación."""
 
-    def __init__(self, enviar: Callable[[str], None]):
+    def __init__(self, enviar: Callable[[str], bool]):
         self._enviar = enviar
         self.sensores_ir: dict[int, bool] = {}
 
-    def iniciar_pedido(self, estacion: int) -> None:
+    def iniciar_pedido(self, estacion: int) -> bool:
         if estacion not in (4, 3, 2):
             raise ValueError(f"Estación de proteína inválida: {estacion}")
-        self._enviar(f"RUN {estacion}")
+        return self._enviar(f"RUN {estacion}")
 
     def llevar_a_inicio(self) -> None:
         self._enviar("HOME")
