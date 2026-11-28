@@ -8,6 +8,27 @@ from time import monotonic
 from urllib.parse import urlparse
 
 
+URLS_STRIPE = {
+    "UKUMARI_STRIPE_SUCCESS_URL": "https://andyjp123.github.io/ProteinMachine_Ukumari/pago-exitoso.html",
+    "UKUMARI_STRIPE_CANCEL_URL": "https://andyjp123.github.io/ProteinMachine_Ukumari/pago-cancelado.html",
+}
+
+
+def clave_stripe() -> str:
+    clave = getenv("UKUMARI_STRIPE_SECRET_KEY", "").strip()
+    if clave:
+        return clave
+
+    try:
+        import keyring
+    except ImportError:
+        return ""
+    try:
+        return (keyring.get_password("UKUMARI", "Stripe") or "").strip()
+    except keyring.errors.KeyringError:
+        return ""
+
+
 @dataclass(frozen=True)
 class Producto:
     nombre: str
@@ -67,7 +88,9 @@ class StripeCheckout:
     def __init__(self, *, arduino_virtual: bool = False):
         import stripe
 
-        clave = getenv("UKUMARI_STRIPE_SECRET_KEY", "").strip()
+        clave = clave_stripe()
+        if not clave:
+            raise ValueError("Guarda tu clave con python -m keyring set UKUMARI Stripe.")
         prefijos = ("sk_test_", "rk_test_") if arduino_virtual else (
             "sk_test_", "rk_test_", "sk_live_", "rk_live_",
         )
@@ -87,7 +110,7 @@ class StripeCheckout:
 
     @staticmethod
     def _url(variable: str) -> str:
-        url = getenv(variable, "").strip()
+        url = getenv(variable, URLS_STRIPE[variable]).strip()
         partes = urlparse(url)
         if partes.scheme != "https" or not partes.hostname:
             raise ValueError(f"Configura {variable} con una URL HTTPS.")

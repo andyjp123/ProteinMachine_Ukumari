@@ -1,0 +1,24 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #17251d;
+  background: #f1f5f2;
+}
+body {
+  margin: 0;
+  padding: 1.5rem;
+  min-height: 100svh;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+}
+main {
+  box-sizing: border-box;
+  width: min(100%, 32rem);
+  padding: clamp(1.5rem, 7vw, 3rem);
+  background: #fff;
+  border: 1px solid #c8d7cf;
+  border-radius: 1rem;
+}
+h1 { margin: 0; font-size: clamp(1.6rem, 6vw, 2.2rem); line-height: 1.2; }
+p { margin-bottom: 0; line-height: 1.6; }

@@ -24,13 +24,18 @@ En **Admin**, conecta el puerto **Arduino virtual** y vuelve a Usuario para hace
 
 ## Cobro QR con Stripe
 
-El cobro está desactivado al abrir el panel. En **Admin**, activa **Cobro QR Stripe** para exigir pago antes de preparar el batido. Los precios de las estaciones 4, 3 y 2 son USD 3.50, 4.00 y 4.50, respectivamente. Configura estas variables en el entorno que inicia el panel:
+El cobro está desactivado al abrir el panel. En **Admin**, activa **Cobro QR Stripe** para exigir pago antes de preparar el batido. Los precios de las estaciones 4, 3 y 2 son USD 3.50, 4.00 y 4.50, respectivamente.
 
-| Variable | Valor |
-|---|---|
-| `UKUMARI_STRIPE_SECRET_KEY` | Clave de prueba de Stripe para validar el cobro. Con Arduino virtual solo se aceptan claves de prueba. |
-| `UKUMARI_STRIPE_SUCCESS_URL` | URL HTTPS a la que Stripe envía al cliente después del pago. |
-| `UKUMARI_STRIPE_CANCEL_URL` | URL HTTPS para la salida del cliente desde Checkout. |
+En cada equipo, instala las dependencias y guarda la clave de prueba de Stripe una sola vez en el almacén de credenciales del sistema. El segundo comando solicita la clave sin mostrarla en pantalla.
+
+```sh
+python -m pip install -r requirements.txt
+python -m keyring set UKUMARI Stripe
+```
+
+En Arduino virtual se aceptan claves de prueba `sk_test_` o `rk_test_`. La configuración existente con `UKUMARI_STRIPE_SECRET_KEY` tiene prioridad. En una Raspberry Pi sin almacén de credenciales disponible, proporciona la clave mediante esa variable.
+
+Para publicar las páginas de retorno por primera vez, selecciona **Deploy from a branch**, la rama `feat/simulador-dosificadora` y la carpeta `/docs` en [Settings → Pages](https://github.com/andyjp123/ProteinMachine_Ukumari/settings/pages). El panel usa las URLs de GitHub Pages por defecto. Para usar otras páginas HTTPS, configura `UKUMARI_STRIPE_SUCCESS_URL` y `UKUMARI_STRIPE_CANCEL_URL`.
 
 El QR lleva al cliente a Stripe Checkout. El panel consulta la sesión y habilita un solo `RUN` si Stripe confirma el pago por el importe esperado. Al cancelar desde el panel o vencer la espera de tres minutos, el programa intenta expirar la sesión de Stripe. Si se confirma el pago y falla el envío de `RUN`, Admin registra la referencia de la sesión y el panel solicita asistencia. La escritura al puerto no confirma por sí sola que Arduino haya completado el pedido.
 

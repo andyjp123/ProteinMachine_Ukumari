@@ -3,10 +3,31 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from dosificadora.interfaz_tk import BandaDualApp
-from dosificadora.pagos import EstadoPago, OperacionPago, PRODUCTOS, StripeCheckout
+from dosificadora.pagos import EstadoPago, OperacionPago, PRODUCTOS, StripeCheckout, clave_stripe
 
 
 class PagosTest(unittest.TestCase):
+    def test_clave_del_almacen_y_prioridad_de_la_variable_de_entorno(self):
+        keyring = Mock()
+        keyring.get_password.return_value = "rk_test_local"
+        with patch.dict("sys.modules", {"keyring": keyring}), patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(clave_stripe(), "rk_test_local")
+            keyring.get_password.assert_called_once_with("UKUMARI", "Stripe")
+            keyring.get_password.reset_mock()
+            with patch.dict("os.environ", {"UKUMARI_STRIPE_SECRET_KEY": "sk_test_entorno"}):
+                self.assertEqual(clave_stripe(), "sk_test_entorno")
+            keyring.get_password.assert_not_called()
+
+    def test_urls_de_github_pages_y_variable_de_entorno(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(StripeCheckout._url("UKUMARI_STRIPE_SUCCESS_URL"),
+                             "https://andyjp123.github.io/ProteinMachine_Ukumari/pago-exitoso.html")
+            self.assertEqual(StripeCheckout._url("UKUMARI_STRIPE_CANCEL_URL"),
+                             "https://andyjp123.github.io/ProteinMachine_Ukumari/pago-cancelado.html")
+            with patch.dict("os.environ", {"UKUMARI_STRIPE_SUCCESS_URL": "https://example.com/exito"}):
+                self.assertEqual(StripeCheckout._url("UKUMARI_STRIPE_SUCCESS_URL"),
+                                 "https://example.com/exito")
+
     def test_checkout_usa_los_precios_de_las_estaciones(self):
         checkout = StripeCheckout.__new__(StripeCheckout)
         checkout._sesiones = Mock()
