@@ -16,7 +16,8 @@ class PagosTest(unittest.TestCase):
             checkout.crear(PRODUCTOS[estacion])
             solicitud = checkout._sesiones.create.call_args.args[0]
             self.assertEqual(solicitud["mode"], "payment")
-            self.assertEqual(solicitud["payment_method_types"], ["card"])
+            self.assertEqual(solicitud["allowed_payment_method_types"], ["card"])
+            self.assertNotIn("payment_method_types", solicitud)
             precio = solicitud["line_items"][0]["price_data"]
             self.assertEqual((precio["currency"], precio["unit_amount"]), ("usd", centavos))
 

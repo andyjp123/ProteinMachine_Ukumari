@@ -77,7 +77,10 @@ class StripeCheckout:
         self._success_url = self._url("UKUMARI_STRIPE_SUCCESS_URL")
         self._cancel_url = self._url("UKUMARI_STRIPE_CANCEL_URL")
         cliente = stripe.StripeClient(
-            clave, http_client=stripe.RequestsClient(timeout=8), max_network_retries=1,
+            clave,
+            stripe_version="2026-09-30.endive",
+            http_client=stripe.RequestsClient(timeout=8),
+            max_network_retries=1,
         )
         self._sesiones = cliente.v1.checkout.sessions
         self._stripe_error = stripe.StripeError
@@ -93,7 +96,7 @@ class StripeCheckout:
     def crear(self, producto: Producto) -> tuple[str, str]:
         sesion = self._sesiones.create({
             "mode": "payment",
-            "payment_method_types": ["card"],
+            "allowed_payment_method_types": ["card"],
             "line_items": [{
                 "price_data": {
                     "currency": "usd",
