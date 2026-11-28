@@ -45,6 +45,32 @@ class PagosTest(unittest.TestCase):
         self.assertEqual(operacion.mensajes.get_nowait(), ("fin", ("sesion", EstadoPago.CERRADO)))
         self.assertTrue(operacion.mensajes.empty())
 
+    def test_error_400_muestra_parametro_y_referencia_sin_el_mensaje_de_stripe(self):
+        error = RuntimeError("Contenido de la respuesta: sk_test_secreto")
+        error.http_status = 400
+        error.code = "url_invalid"
+        error.param = "success_url"
+        error.request_id = "req_Ejemplo123"
+        checkout = Mock()
+        checkout.crear.side_effect = error
+        operacion = OperacionPago(checkout, PRODUCTOS[4])
+        operacion._ejecutar()
+
+        evento, valor = operacion.mensajes.get_nowait()
+        self.assertEqual(evento, "fin")
+        self.assertEqual(valor[:2], ("", EstadoPago.ERROR))
+        self.assertTrue(operacion.mensajes.empty())
+
+        panel = Mock()
+        with patch("dosificadora.interfaz_tk.messagebox.showwarning") as advertir:
+            BandaDualApp.finalizar_pago(panel, 4, *valor, cancelado=False)
+        mensaje = advertir.call_args.args[1]
+        for texto in ("HTTP 400", "url_invalid", "success_url", "req_Ejemplo123", "UKUMARI_STRIPE_SUCCESS_URL"):
+            self.assertIn(texto, mensaje)
+        self.assertNotIn("sk_test_secreto", mensaje)
+        self.assertNotIn("sk_test_secreto", panel.write_terminal.call_args.args[0])
+        panel.iniciar_pedido.assert_not_called()
+
     def test_pago_que_coincide_con_cancelacion_no_envia_run(self):
         checkout = StripeCheckout.__new__(StripeCheckout)
         checkout._sesiones = Mock()

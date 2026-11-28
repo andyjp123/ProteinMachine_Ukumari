@@ -458,7 +458,7 @@ class BandaDualApp:
         self.pedido_en_curso = self.carro.iniciar_pedido(estacion)
         return self.pedido_en_curso
 
-    def finalizar_pago(self, estacion, sesion_id, estado, *, cancelado):
+    def finalizar_pago(self, estacion, sesion_id, estado, detalle_error="", *, cancelado):
         if estado is EstadoPago.PAGADO:
             self.write_terminal(f"Pago confirmado ({PRODUCTOS[estacion].precio}). Sesión {sesion_id}")
             if not cancelado and not self.cerrando and self.iniciar_pedido(estacion):
@@ -468,6 +468,8 @@ class BandaDualApp:
             mensaje = "No se pudo confirmar el estado del pago. Solicita asistencia antes de volver a pagar."
         elif estado is EstadoPago.ERROR:
             mensaje = "No se pudo abrir Stripe Checkout. Revisa la configuración y la conexión."
+            if detalle_error:
+                mensaje = f"No se pudo abrir Stripe Checkout.\n\n{detalle_error}"
         else:
             if not cancelado:
                 messagebox.showinfo("Pago QR", "El código QR ha expirado.", parent=self.root)

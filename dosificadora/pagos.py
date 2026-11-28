@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 from os import getenv
 from queue import SimpleQueue
+from re import fullmatch
 from threading import Event, Thread
 from time import monotonic
 from urllib.parse import urlparse
@@ -30,6 +31,36 @@ class EstadoPago(Enum):
     CERRADO = "cerrado"
     INCIERTO = "incierto"
     ERROR = "error"
+
+
+def detalle_error_checkout(error: Exception) -> str:
+    # Solo mostramos metadatos de diagnóstico, nunca el mensaje ni el cuerpo de la API.
+    estado = getattr(error, "http_status", None)
+    parametro = getattr(error, "param", None)
+    codigo = getattr(error, "code", None)
+    referencia = getattr(error, "request_id", None)
+    detalles = []
+
+    if type(estado) is int and 100 <= estado <= 599:
+        detalles.append(f"HTTP {estado}")
+    if isinstance(codigo, str) and fullmatch(r"[a-z][a-z0-9_]{0,79}", codigo):
+        detalles.append(f"Código: {codigo}")
+    if isinstance(parametro, str) and fullmatch(r"[a-z0-9_\[\].]{1,120}", parametro):
+        detalles.append(f"Parámetro: {parametro}")
+    if isinstance(referencia, str) and fullmatch(r"req_[A-Za-z0-9]{1,64}", referencia):
+        detalles.append(f"Busca {referencia} en Stripe → Workbench → Logs.")
+
+    variable = {
+        "success_url": "UKUMARI_STRIPE_SUCCESS_URL",
+        "cancel_url": "UKUMARI_STRIPE_CANCEL_URL",
+    }.get(parametro if isinstance(parametro, str) else None)
+    if variable:
+        detalles.append(f"Revisa la URL HTTPS configurada en {variable}.")
+    elif estado == 401:
+        detalles.append("Verifica que la clave de Stripe esté vigente.")
+    elif estado == 403:
+        detalles.append("Verifica los permisos de la clave para crear sesiones de Checkout.")
+    return "\n".join(detalles)
 
 
 class StripeCheckout:
@@ -114,9 +145,8 @@ class OperacionPago:
     def _ejecutar(self) -> None:
         try:
             sesion_id, url = self.checkout.crear(self.producto)
-        except Exception:
-            # No se vuelcan excepciones de Stripe que puedan incluir datos sensibles.
-            self.mensajes.put(("fin", ("", EstadoPago.ERROR)))
+        except Exception as error:
+            self.mensajes.put(("fin", ("", EstadoPago.ERROR, detalle_error_checkout(error))))
             return
 
         if url and not self.cancelado.is_set():
