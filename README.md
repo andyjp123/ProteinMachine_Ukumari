@@ -33,7 +33,13 @@ python -m pip install -r requirements.txt
 python -m keyring set UKUMARI Stripe
 ```
 
-En Arduino virtual se aceptan claves de prueba `sk_test_` o `rk_test_`. La configuración existente con `UKUMARI_STRIPE_SECRET_KEY` tiene prioridad. En una Raspberry Pi sin almacén de credenciales disponible, proporciona la clave mediante esa variable.
+En la Raspberry Pi puedes guardar la clave directamente en código Python local. Crea `dosificadora/stripe_local.py` con permisos de lectura y escritura para el usuario que ejecuta el panel (`chmod 600 dosificadora/stripe_local.py`) y añade esta línea con tu clave:
+
+```python
+STRIPE_SECRET_KEY = "sk_test_REEMPLAZA_CON_TU_CLAVE"
+```
+
+Git ignora ese archivo. Reinicia el panel después de actualizar la clave. Si existe `UKUMARI_STRIPE_SECRET_KEY`, esa variable tiene prioridad sobre el archivo local. El almacén de credenciales se usa cuando ambas configuraciones están vacías o ausentes. En Arduino virtual se aceptan claves de prueba `sk_test_` o `rk_test_`.
 
 Para publicar las páginas de retorno por primera vez, selecciona **Deploy from a branch**, la rama `feat/simulador-dosificadora` y la carpeta `/docs` en [Settings → Pages](https://github.com/andyjp123/ProteinMachine_Ukumari/settings/pages). El panel usa las URLs de GitHub Pages por defecto. Para usar otras páginas HTTPS, configura `UKUMARI_STRIPE_SUCCESS_URL` y `UKUMARI_STRIPE_CANCEL_URL`.
 

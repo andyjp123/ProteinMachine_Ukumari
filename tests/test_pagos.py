@@ -10,13 +10,30 @@ class PagosTest(unittest.TestCase):
     def test_clave_del_almacen_y_prioridad_de_la_variable_de_entorno(self):
         keyring = Mock()
         keyring.get_password.return_value = "rk_test_local"
-        with patch.dict("sys.modules", {"keyring": keyring}), patch.dict("os.environ", {}, clear=True):
+        modulos = {"keyring": keyring, "dosificadora.stripe_local": None}
+        with patch.dict("sys.modules", modulos), patch.dict("os.environ", {}, clear=True):
             self.assertEqual(clave_stripe(), "rk_test_local")
             keyring.get_password.assert_called_once_with("UKUMARI", "Stripe")
             keyring.get_password.reset_mock()
             with patch.dict("os.environ", {"UKUMARI_STRIPE_SECRET_KEY": "sk_test_entorno"}):
                 self.assertEqual(clave_stripe(), "sk_test_entorno")
             keyring.get_password.assert_not_called()
+
+    def test_checkout_carga_la_clave_del_archivo_local(self):
+        stripe = Mock()
+        keyring = Mock()
+        modulos = {
+            "stripe": stripe,
+            "keyring": keyring,
+            "dosificadora.stripe_local": SimpleNamespace(STRIPE_SECRET_KEY=" sk_test_archivo "),
+        }
+        with patch.dict("sys.modules", modulos), patch.dict("os.environ", {}, clear=True):
+            StripeCheckout(arduino_virtual=True)
+            self.assertEqual(stripe.StripeClient.call_args.args[0], "sk_test_archivo")
+            keyring.get_password.assert_not_called()
+            with patch.dict("os.environ", {"UKUMARI_STRIPE_SECRET_KEY": "sk_test_entorno"}):
+                StripeCheckout(arduino_virtual=True)
+                self.assertEqual(stripe.StripeClient.call_args.args[0], "sk_test_entorno")
 
     def test_urls_de_github_pages_y_variable_de_entorno(self):
         with patch.dict("os.environ", {}, clear=True):

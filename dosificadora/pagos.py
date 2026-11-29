@@ -20,6 +20,16 @@ def clave_stripe() -> str:
         return clave
 
     try:
+        from .stripe_local import STRIPE_SECRET_KEY
+    except ModuleNotFoundError as error:
+        if error.name != f"{__package__}.stripe_local":
+            raise
+    else:
+        clave = STRIPE_SECRET_KEY.strip()
+        if clave:
+            return clave
+
+    try:
         import keyring
     except ImportError:
         return ""
@@ -90,12 +100,12 @@ class StripeCheckout:
 
         clave = clave_stripe()
         if not clave:
-            raise ValueError("Guarda tu clave con python -m keyring set UKUMARI Stripe.")
+            raise ValueError("Configura la clave en dosificadora/stripe_local.py o en el almacén de credenciales.")
         prefijos = ("sk_test_", "rk_test_") if arduino_virtual else (
             "sk_test_", "rk_test_", "sk_live_", "rk_live_",
         )
         if not clave.startswith(prefijos):
-            raise ValueError("Configura UKUMARI_STRIPE_SECRET_KEY. El Arduino virtual solo admite claves de prueba.")
+            raise ValueError("Revisa la clave de Stripe. El Arduino virtual solo admite claves de prueba.")
 
         self._success_url = self._url("UKUMARI_STRIPE_SUCCESS_URL")
         self._cancel_url = self._url("UKUMARI_STRIPE_CANCEL_URL")
