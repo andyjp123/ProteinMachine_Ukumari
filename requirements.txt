@@ -1,0 +1,4 @@
+pyserial>=3.5,<4
+stripe>=12,<16
+qrcode[pil]>=8,<9
+keyring>=25,<26
