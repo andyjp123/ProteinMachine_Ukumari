@@ -3,6 +3,7 @@ from time import monotonic
 
 from .conexion_serial import ConexionSerial
 from .sistema_agua import SistemaAgua
+from .dosificacion_virtual import DosificacionVirtual
 
 PUERTO_VIRTUAL = "Arduino virtual"
 PAUSA_ESTACION_MS = 3000
@@ -46,6 +47,7 @@ class PuertoArduinoVirtual:
         self._bomba_manual = None
         self._retorno = True
         self._invertido = True
+        self.dosificacion = DosificacionVirtual(lambda linea: self._emitir("DOSIF " + linea), self._ahora)
         self._emitir("LISTO: Sistema listo. Coloca el objeto en Estacion 5 y elige 4, 3 o 2.")
         self._telemetria()
 
@@ -192,6 +194,7 @@ class PuertoArduinoVirtual:
                 self._telemetria()
         if self._ahora - self._ultimo_telemetria >= TELEMETRIA_MS:
             self._telemetria()
+        self.dosificacion.avanzar(limite)
 
     @property
     def in_waiting(self) -> int:
@@ -205,8 +208,14 @@ class PuertoArduinoVirtual:
 
     def _procesar(self, comando: str) -> None:
         ocupado = self._estado is not EstadoProceso.IDLE or self._bomba_manual is not None
+        if comando.startswith("DOSIF "):
+            self.dosificacion.comando(comando.removeprefix("DOSIF "), self._ahora, ocupado)
+            return
         if comando == "STOP":
             self._detener()
+            self.dosificacion.detener()
+        elif self.dosificacion.ocupado and (comando in ("HOME", "FORWARD", "REVERSE", "PUMP") or comando.startswith("RUN ")):
+            self._emitir("OCUPADO: Dosificacion activa.")
         elif comando in ("RETURN_ON", "RETURN_OFF"):
             self._retorno = comando == "RETURN_ON"
             valor = "ACTIVADO" if self._retorno else "DESACTIVADO"
@@ -254,6 +263,7 @@ class PuertoArduinoVirtual:
         return len(datos)
 
     def close(self) -> None:
+        self.dosificacion.detener()
         self._detener()
         self._entrada.clear()
         self._comando.clear()

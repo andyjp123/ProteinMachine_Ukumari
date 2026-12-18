@@ -32,7 +32,7 @@ Abre [`firmware/arduino_control/arduino_control.ino`](firmware/arduino_control/a
 | Relé bomba (activo en LOW) | D12 |
 | IR estaciones 1 a 5 (activos en LOW) | D2, D3, D4, D5, D6 |
 
-**Importante:** se conserva el pinout del compañero. Los pines D2, D5, D8 y D9 coinciden con señales del CNC Shield de las pruebas de dosificación. No cargar este firmware en un Mega con ese shield conectado sin resolver previamente las asignaciones y verificar el cableado. El firmware aún no controla el tornillo, los agitadores ni la celda de carga.
+**Importante:** se conserva el pinout del compañero. Los pines D2, D5, D8 y D9 coinciden con señales del CNC Shield de las pruebas de dosificación. No cargar este firmware en un Mega con ese shield conectado sin resolver previamente las asignaciones y verificar el cableado. Este sketch de banda aún no controla el tornillo, los agitadores ni la celda de carga. El sketch experimental de dosificación está guardado por separado; no deben cargarse ambos como si fueran un único programa.
 
 Secuencia automática:
 
@@ -54,9 +54,113 @@ Secuencia automática:
 
 La placa envía telemetría `SENS:` de los cinco sensores cada 250 ms. Se rechazan pedidos y pruebas de agua simultáneos; los movimientos se detienen al detectar el destino o superar 15 s. El límite es preventivo y debe comprobarse en el prototipo con la velocidad real. El paro por software no sustituye un paro físico de emergencia.
 
+## Banco de dosificación en Admin (modo virtual)
+
+Arranca con `python -m dosificadora --arduino-virtual`. Entra en Admin (PIN `123`).
+La cabecera conserva una única conexión serie y un paro global. Las cuatro pestañas son:
+
+- **Banda y agua:** sensores IR, velocidad, movimiento, bomba y consola existente.
+- **Control manual:** agitador DC por tiempo o alternado, PWM y pausas; tornillo continuo,
+  por pasos o vueltas, sentido fijo, contador y puesta a cero; tara y parámetros HX711.
+- **Dosificación:** objetivo, perfiles, previsión de corte, preagitación, alimentación,
+  descarga residual y evaluación de la masa final.
+- **Experimentos:** editor de patrones, ensayo por vueltas, gráfica de ganancia de peso
+  y exportación CSV. Las pestañas del banco se desplazan verticalmente con la barra lateral.
+
+Para realizar la primera dosis virtual:
+
+1. Ve a Control manual, espera la tara automática (sin vaso) y activa **Vaso colocado
+   (102,4 g)** en las entradas del banco virtual. Espera la lectura estable.
+2. Ve a Dosificación. El perfil predeterminado de una instalación nueva es **Último ensayo**.
+   Pulsa **Calcular previsión** y **Tarar vaso e iniciar dosis**. Al iniciar se mide la
+   referencia del vaso en software; no se vuelve a tarar físicamente el HX711.
+3. Espera que el tornillo y el agitador finalicen y la masa se estabilice. La pantalla y
+   el registro muestran el resultado, error y corte real. Para ensayar otro vaso vacío,
+   retira el vaso virtual y colócalo de nuevo desde Control manual.
+4. Usa **Detener** para detener solo dosificación o **DETENER TODO** para cancelar banda,
+   bomba, dosificación y cualquier pago en espera. No se puede mover la banda ni iniciar
+   pedidos de cliente durante ensayos de dosificación, ni iniciar dosificación cuando
+   la banda, la bomba o un pago estén activos.
+
+| Parámetro | Último ensayo (predeterminado) | Inicial |
+|---|---:|---:|
+| Objetivo | 25 g | 25 g |
+| Caudal del controlador | 1,90885 g/vuelta | 1,90885 g/vuelta |
+| Residual previsto | 11 g | 4,4146 g |
+| Corte estimado (sin margen) | 14 g | 20,5854 g |
+| Velocidad del tornillo | 200 pasos/s | 100 pasos/s |
+| PWM agitador | 255 | 150 |
+| Sentido fijo del tornillo | Antihorario | Horario |
+| Pasos/vuelta | 200 | 200 |
+| Preagitación (1 ciclo) | 11 s | 11 s |
+| Máximo de descarga | 9 vueltas | 9 vueltas |
+| Asentamiento / tolerancia | 2,5 s / ±0,5 g | 2,5 s / ±0,5 g |
+
+Los valores proceden del archivo adjunto `Banco_Ganancia_Peso.rar` (BANCO_V9_GIW).
+Los datos transcritos de los 7 ensayos de alimentación y 5 de descarga están en
+[`datos/calibracion_ensayos.csv`](datos/calibracion_ensayos.csv).
+El perfil se puede editar, guardar, o restaurar desde ambos botones. Los 66 registros
+históricos originales no se publican en el repositorio.
+
+El programa conserva el factor HX711 224 cuentas/g, usa una referencia medida
+con vaso estable (mínimo 0,8 s de cobertura reciente y umbral inicial >100 g),
+y decide el corte por una media corta de 0,3 s. La tara física se hace sin vaso,
+el gráfico usa el promedio móvil de 10 muestras y se mide el resultado tras el asentamiento.
+Se mantienen los límites de alimentación y descarga, confirmación de corte, parada ante
+retirada de vaso, pérdida de masa o fallo HX711 y watchdog de 3 s. El contador representa
+pulsos STEP, no mediciones de un encoder.
+
+El modelo virtual de la planta es **independiente** del perfil del controlador. En Control
+manual se puede seleccionar la planta **Calibración inicial** (1,90885 g/vuelta, residual
+4,4146 g durante unas 8,028 vueltas) o **Ensayo posterior** (estimación de ~1,49 g/vuelta
+y descarga de 10,845 g en 9 vueltas a partir del ensayo de 26/11/2026 12:49:20). La ganancia
+es aproximada por vueltas, con variaciones reproducibles y ruido de medición. No reproduce
+la física real de preagitación, atascos, cambio de PWM ni caída del polvo con precisión:
+las masas de la simulación no certifican el rendimiento del prototipo. Se pueden inyectar
+retirada de vaso, flujo bloqueado, ausencia de señal HX711 y saturación para probar fallos.
+
+### Datos locales
+
+Los ensayos nuevos guardan CSV y JSON con la etiqueta `simulated: true` en
+`~/.ukumari/dosificacion/registros/virtual/` (en Windows, dentro de la carpeta del usuario).
+Los perfiles, parámetros de balanza y patrones editados se guardan en
+`~/.ukumari/dosificacion/`. Opcionalmente `UKUMARI_DATOS_DOSIFICACION` indica otra carpeta.
+No se requieren variables de entorno para el funcionamiento predeterminado ni nuevas librerías.
+
+### Contrato serial y firmware pendiente
+
+El simulador expone los comandos y respuestas del banco original en un canal lógico
+encapsulado: `DOSIF <comando>` / `DOSIF <respuesta>`. Esto evita confundir `RUN 4` (pedido)
+con `DOSIF RUN 255 1 5000 500` (agitador). El `STOP` sin prefijo es paro global;
+`DOSIF STOP` detiene solo los motores de dosificación.
+
+| Comando encapsulado | Función |
+|---|---|
+| `DOSIF HELLO`, `STATUS`, `PING` | Identificación, estado y heartbeat (añadir DOSIF a cada comando). |
+| `DOSIF TARE`, `XZERO` | Tara vacía y contador (añadir DOSIF a cada comando). |
+| `DOSIF RUN …`, `DOSIF CYCLE …`, `DOSIF DCSTOP` | Control DC. |
+| `DOSIF XRUN …`, `DOSIF XSTOP` | Control tornillo. |
+| `DOSIF PAT …` | Patrón experimental. |
+| `DOSIF GDOSE …`, `DOSIF FEEDOFF …` | Dosis por masa y corte de alimentación. |
+
+Se conservan los mensajes `MASS`, `XCOUNT`, `D_START`, `D_SCREW_START`,
+`D_FEED_OFF`, `X_DONE`, `P_START`, etc. El prefijo solo corresponde al contrato
+del futuro firmware conjunto y se implementa actualmente en el emulador.
+
+El código original del banco se almacena sin unificar en
+[`firmware/BancoPruebas/BancoPruebas.ino`](firmware/BancoPruebas/BancoPruebas.ino).
+Requiere HX711 de bogde/Bogdan Necula, 115200 baudios y los pines originales del banco:
+HX711 DT D12 y SCK D13; tornillo STEP D2, DIR D5, ENABLE D8; agitador EN D10,
+IN1 D11, IN2 D9. El código de banda utiliza varios de estos mismos pines.
+No cargar ambos sketches sobre el Mega con actuadores conectados ni unirlos sin revisar
+el pinout, la separación de los comandos y las condiciones de seguridad.
+El modo físico conserva únicamente el control de banda y bomba; los comandos de
+dosificación quedan bloqueados hasta unificar y validar el firmware Mega. Los pedidos
+de cliente, pagos y tiempos de la banda no cambian en esta etapa.
+
 ## Cobro QR con Stripe
 
-El cobro está activado al abrir el panel con Arduino real y desactivado con Arduino virtual. En **Admin**, cambia **Cobro QR Stripe** para exigir o desactivar el pago antes de preparar el batido. Los precios de las estaciones 4, 3 y 2 son USD 3.50, 4.00 y 4.50, respectivamente.
+El cobro está activado al abrir el panel con Arduino real y desactivado con Arduino virtual. En **Admin**, cambia **Cobro QR** para exigir o desactivar el pago antes de preparar el batido. Los precios de las estaciones 4, 3 y 2 son USD 3.50, 4.00 y 4.50, respectivamente.
 
 En cada equipo, instala las dependencias y guarda la clave de prueba de Stripe una sola vez en el almacén de credenciales del sistema. El segundo comando solicita la clave sin mostrarla en pantalla.
 
@@ -85,8 +189,11 @@ El flujo local consulta Stripe mientras el panel está abierto. Para uso desaten
 |---|---|
 | `interfaz_tk.py`, `interfaz.py` | Vistas Usuario y Admin, diálogo QR y arranque del panel. |
 | `pagos.py` | Precios, sesiones Stripe y verificación de pago. |
-| `conexion_serial.py`, `arduino_virtual.py` | Transporte serial y emulador del protocolo. |
+| `conexion_serial.py`, `arduino_virtual.py` | Transporte serial compartido y emulador de banda. |
+| `interfaz_dosificacion.py` | Pestañas de mantenimiento, ciclo GIW y registro de ensayos. |
+| `experimentos.py` | Modelos de control, validación, patrones y persistencia CSV/JSON. |
+| `dosificacion_virtual.py` | Emulación de la planta y del protocolo BANCO_V9_GIW. |
 | `carro.py`, `sistema_agua.py` | Comandos de movimiento, lecturas IR por estación y prueba de bomba. |
-| `dosificacion.py`, `pesaje.py`, `recetas.py`, `sensores.py` | Módulos reservados para la integración de la dosificación y el pesaje. |
+| `dosificacion.py`, `pesaje.py`, `recetas.py`, `sensores.py` | Contratos previos para la futura integración de recetas y hardware. |
 
 Para colaboración, coordinen los cambios en los contratos compartidos y ejecuten las pruebas antes de abrir un pull request.

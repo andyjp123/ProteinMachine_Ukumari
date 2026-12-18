@@ -8,6 +8,7 @@ from .carro import Carro
 from .conexion_serial import ConexionSerial, EstadoConexion, PUERTO_PREDETERMINADO
 from .pagos import EstadoPago, OperacionPago, PRODUCTOS, StripeCheckout
 from .sistema_agua import SistemaAgua
+from .interfaz_dosificacion import PanelDosificacion
 
 
 try:
@@ -61,8 +62,8 @@ class BandaDualApp:
         self.pago = None
         self.pedido_en_curso = False
         self.cerrando = False
-        self.carro = Carro(self.conexion.enviar)
-        self.agua = SistemaAgua(self.conexion.enviar)
+        self.carro = Carro(self.enviar_banda)
+        self.agua = SistemaAgua(self.enviar_banda)
         self.pwm_var = tk.IntVar(value=135)
         self.auto_return_var = tk.BooleanVar(value=True)
         self.stripe_enabled_var = tk.BooleanVar(value=not arduino_virtual)
@@ -364,8 +365,8 @@ class BandaDualApp:
     def handle_station_click(self, estacion):
         if self.pago is not None or self.cerrando:
             return
-        if self.pedido_en_curso:
-            messagebox.showinfo("Pedido en curso", "Espera a que termine la preparación.", parent=self.root)
+        if self.pedido_en_curso or self.panel_dosificacion.ocupado:
+            messagebox.showinfo("Máquina ocupada", "Espera a que termine la preparación o el ensayo de mantenimiento.", parent=self.root)
             return
         if self.conexion.estado is not EstadoConexion.CONECTADO:
             messagebox.showwarning("Máquina desconectada", "Conecta el Arduino desde Admin.", parent=self.root)
@@ -457,8 +458,7 @@ class BandaDualApp:
         self.root.after(100, revisar_pago)
 
     def iniciar_pedido(self, estacion):
-        self.pedido_en_curso = self.carro.iniciar_pedido(estacion)
-        return self.pedido_en_curso
+        return self.carro.iniciar_pedido(estacion)
 
     def finalizar_pago(self, estacion, sesion_id, estado, detalle_error="", *, cancelado):
         if estado is EstadoPago.PAGADO:
@@ -497,25 +497,29 @@ class BandaDualApp:
         header.pack_propagate(False)
 
         tk.Label(
-            header, text=f"{COMPANY_NAME} • BEAR AND PROUD — PANEL TÉCNICO",
+            header, text=f"{COMPANY_NAME} — PANEL TÉCNICO",
             font=("Arial", 11, "bold"), bg=HEADER_DARK, fg=NEON_GREEN
         ).pack(side="left", padx=15)
 
         tk.Button(
-            header, text="← Volver a Vista Operador",
+            header, text="← Usuario",
             command=self.show_user_view,
             font=("Arial", 10, "bold"), bg="white", fg=HEADER_DARK,
             padx=12, pady=4, relief="flat", cursor="hand2"
         ).pack(side="right", padx=15)
 
+        tk.Button(header, text="■ DETENER TODO", command=self.carro.detener,
+                  font=("Arial",10,"bold"), bg=DANGER, fg="white", relief="flat",
+                  padx=12,pady=4).pack(side="right",padx=4)
+
         conn = tk.LabelFrame(
-            self.admin_frame, text="Conexión Hardware (ESC sale de pantalla completa)",
+            self.admin_frame, text="Conexión hardware",
             bg=BG_CARD, fg=PRIMARY_DARK, font=("Arial", 9, "bold")
         )
         conn.pack(fill="x", padx=15, pady=5)
 
         tk.Label(conn, text="Puerto:", bg=BG_CARD, fg=TEXT_DARK).grid(row=0, column=0, padx=6, pady=6)
-        self.port_box = ttk.Combobox(conn, state="readonly", width=18)
+        self.port_box = ttk.Combobox(conn, state="readonly", width=13)
         self.port_box.grid(row=0, column=1, padx=6, pady=6)
 
         tk.Button(
@@ -530,14 +534,19 @@ class BandaDualApp:
         self.connect_btn.grid(row=0, column=3, padx=5)
 
         self.connection_status = tk.Label(conn, text="Desconectado", bg=BG_CARD, fg=TEXT_MUTED, font=("Arial", 9, "bold"))
-        self.connection_status.grid(row=0, column=4, padx=10)
+        self.connection_status.grid(row=0, column=4, padx=5)
 
         ttk.Checkbutton(
-            conn, text="Cobro QR Stripe", variable=self.stripe_enabled_var,
+            conn, text="Cobro QR", variable=self.stripe_enabled_var,
         ).grid(row=0, column=5, padx=5)
 
+        notebook = ttk.Notebook(self.admin_frame)
+        notebook.pack(fill="both", expand=True, padx=8,pady=(0,5))
+        banda_tab = tk.Frame(notebook,bg=BG_MAIN)
+        notebook.add(banda_tab,text="Banda y agua")
+
         diag_frame = tk.LabelFrame(
-            self.admin_frame, text="Sensores IR en Vivo (Orden físico: 5 → 4 → 3 → 2 → 1)",
+            banda_tab, text="Sensores IR en Vivo (Orden físico: 5 → 4 → 3 → 2 → 1)",
             bg=BG_CARD, fg=PRIMARY_DARK, font=("Arial", 9, "bold")
         )
         diag_frame.pack(fill="x", padx=15, pady=5)
@@ -563,7 +572,7 @@ class BandaDualApp:
             self.sensor_widgets[st_num] = (lbl, title)
 
         ctrl_frame = tk.LabelFrame(
-            self.admin_frame, text="Calibración de Banda y Pruebas Manuales",
+            banda_tab, text="Calibración de Banda y Pruebas Manuales",
             bg=BG_CARD, fg=PRIMARY_DARK, font=("Arial", 9, "bold")
         )
         ctrl_frame.pack(fill="x", padx=15, pady=5)
@@ -603,13 +612,42 @@ class BandaDualApp:
             ).pack(side="left", padx=5)
 
         monitor = tk.LabelFrame(
-            self.admin_frame, text="Consola de Eventos Arduino",
+            banda_tab, text="Consola de Eventos Arduino",
             bg=BG_CARD, fg=PRIMARY_DARK, font=("Arial", 9, "bold")
         )
         monitor.pack(fill="both", expand=True, padx=15, pady=(5, 10))
 
-        self.terminal = tk.Text(monitor, height=6, state="disabled", bg="#F8FAFC", fg=TEXT_DARK, font=("Consolas", 9))
+        self.terminal = tk.Text(monitor, height=4, state="disabled", bg="#F8FAFC", fg=TEXT_DARK, font=("Consolas", 9))
         self.terminal.pack(fill="both", expand=True, padx=6, pady=6)
+        self.panel_dosificacion = PanelDosificacion(
+            notebook, self.conexion.enviar, self.permitir_dosificacion,
+            virtual=self.arduino_virtual,
+        )
+
+    def permitir_dosificacion(self):
+        return (not self.pedido_en_curso and self.pago is None
+                and not self.cerrando
+                and self.conexion.estado is EstadoConexion.CONECTADO)
+
+    def enviar_banda(self, comando):
+        panel = getattr(self,"panel_dosificacion",None)
+        if comando == "STOP":
+            if panel is not None:
+                panel.preparar_paro_global()
+            if self.pago is not None:
+                self.pago.cancelar()
+            return self.conexion.enviar(comando)
+        inicio = comando in ("HOME","FORWARD","REVERSE","PUMP") or comando.startswith("RUN ")
+        if inicio and ((panel is not None and panel.ocupado) or self.pago is not None):
+            self.write_terminal("Banda: espera a que finalice el ensayo de dosificación o el pago.")
+            return False
+        if inicio and self.pedido_en_curso:
+            self.write_terminal("Banda: espera a que termine la operación actual o usa STOP.")
+            return False
+        enviado = self.conexion.enviar(comando)
+        if enviado and inicio:
+            self.pedido_en_curso = True
+        return enviado
 
     def refresh_ports(self):
         seleccionado = self.port_box.get()
@@ -667,12 +705,19 @@ class BandaDualApp:
             self.carro.sensores_ir.clear()
             for lbl, title in self.sensor_widgets.values():
                 lbl.config(text=f"{title}\n---", bg="#E2E8F0", fg=TEXT_DARK)
+        self.panel_dosificacion.conexion(self.conexion.estado is EstadoConexion.CONECTADO)
         if estado is EstadoConexion.ERROR:
             messagebox.showerror("Error de Conexión", detalle, parent=self.root)
 
     def poll_connection(self):
-        self.conexion.sondear()
-        self.poll_job = self.root.after(50, self.poll_connection)
+        try:
+            self.conexion.sondear()
+            self.panel_dosificacion.poll()
+        except (OSError, ValueError) as error:
+            self.carro.detener()
+            self.write_terminal(f"Error en el panel técnico: {error}")
+        finally:
+            self.poll_job = self.root.after(50, self.poll_connection)
 
     def toggle_auto_return(self):
         self.carro.fijar_retorno(self.auto_return_var.get())
@@ -692,6 +737,9 @@ class BandaDualApp:
         self.carro.fijar_velocidad(self.pwm_var.get())
 
     def process_line(self, line):
+        if line.startswith("DOSIF "):
+            self.panel_dosificacion.recibir(line.removeprefix("DOSIF "))
+            return
         if self.carro.actualizar_sensores(line):
             for estacion, detectado in self.carro.sensores_ir.items():
                 lbl, title = self.sensor_widgets[estacion]
@@ -753,9 +801,13 @@ class BandaDualApp:
             self.user_status_lbl.config(text="[STOP] SISTEMA DETENIDO POR EMERGENCIA", fg=DANGER)
 
     def write_terminal(self, text):
+        if text in ("> DOSIF PING", "> DOSIF STATUS"):
+            return
         self.terminal.config(state="normal")
         self.terminal.insert("end", text + "\n")
         self.terminal.see("end")
+        if int(self.terminal.index("end-1c").split(".")[0]) > 500:
+            self.terminal.delete("1.0","101.0")
         self.terminal.config(state="disabled")
 
     def on_close(self):
