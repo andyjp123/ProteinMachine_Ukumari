@@ -256,6 +256,28 @@ class PanelDosificacionTest(unittest.TestCase):
         self.assertTrue(Path(self.dir.name,'dosificacion.json').exists())
         self.assertTrue(self.panel.trial.base.with_suffix('.csv').exists())
 
+    def test_distribucion_fija_controles_y_grafica(self):
+        p=self.panel
+        self.assertEqual(p.dose_start.master,p.tab_ui[p.dose_tab]['actions'])
+        self.assertEqual(p.dose_stop.master,p.tab_ui[p.dose_tab]['actions'])
+        self.assertEqual(p.pattern_start.master,p.tab_ui[p.pattern_tab]['actions'])
+        self.assertIs(p.dose_graph.master.master,p.tab_ui[p.dose_tab]['right'])
+        self.assertIs(p.graph.master.master,p.tab_ui[p.pattern_tab]['right'])
+        self.assertEqual(len(p.cup_buttons),3)
+        for cup in p.cup_buttons:
+            self.assertIs(cup.props['variable'],p.vaso_virtual)
+        self.assertEqual(p.phase_text.get(),'En espera')
+        p.start_dose()
+        self.avanzar(1)
+        self.assertEqual(p.phase_text.get(),'Preagitación')
+        self.assertEqual(p.target_entry.props['state'],'disabled')
+        self.avanzar(11)
+        self.assertEqual(p.phase_text.get(),'Alimentación')
+        self.avanzar(35)
+        self.assertFalse(p.ocupado)
+        self.assertIn(' g',p.result_short.get())
+        self.assertEqual(p.target_entry.props['state'],'normal')
+
     def test_retiro_vaso_aborta(self):
         self.panel.start_dose()
         self.avanzar(3)

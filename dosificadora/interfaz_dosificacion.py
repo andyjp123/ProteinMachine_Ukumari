@@ -18,6 +18,17 @@ from .experimentos import (
     integer, ms, pulses, perfil_dosificacion, patron_experimental,
 )
 
+# Paleta administrativa coherente con la vista de usuario de UKUMARI.
+FONDO = '#F3F6F4'
+BLANCO = '#FFFFFF'
+TINTA = '#142019'
+MUTED = '#53665A'
+BORDE = '#D7E1D9'
+VERDE = '#216B2C'
+VERDE_SUAVE = '#E7F5E7'
+ROJO = '#B91C1C'
+AMBAR = '#A05B11'
+
 
 class PanelDosificacion:
     def __init__(self, notebook, enviar, puede_iniciar, *, virtual, datos=None):
@@ -45,6 +56,9 @@ class PanelDosificacion:
         self.tare_ready = self.tare_pending = False
         self.tare_requested_at = 0
         self.tare_buttons = []
+        self.cup_buttons = []
+        self.tab_ui = {}
+        self.phase_widgets = []
         try:
             self.scale_settings = ScaleSettings(**json.loads((self.datos/'balanza.json').read_text(encoding='utf-8'))).validate()
         except (OSError, ValueError, TypeError):
@@ -60,11 +74,17 @@ class PanelDosificacion:
         self.end_status = 'completed'
         self.sensor = 'Sin conexión / sin lecturas HX711'
         estilo = ttk.Style(self.root)
-        estilo.configure('Go.TButton', foreground='#174D0B', padding=(8, 5))
-        estilo.configure('Stop.TButton', foreground='#B91C1C', padding=(8, 5))
+        estilo.configure('Banco.TEntry', font=('Arial', 10), padding=(4, 3))
+        estilo.configure('Banco.TCombobox', font=('Arial', 10), padding=(4, 3))
+        estilo.configure('Banco.TCheckbutton', font=('Arial', 10), background=BLANCO, foreground=TINTA)
         self.status = tk.StringVar(value='Sin conexión')
         self.link_reason = tk.StringVar()
         self.count_text = tk.StringVar(value='Tornillo: 0 vueltas · 0 pasos enviados')
+        self.turn_text = tk.StringVar(value='0.00')
+        self.phase_text = tk.StringVar(value='Sin conexión')
+        self.vessel_short = tk.StringVar(value='Sin lectura del vaso')
+        self.result_short = tk.StringVar(value='Sin ensayo todavía')
+        self.motor_text = tk.StringVar(value='DC detenido · Tornillo detenido')
         self.mass_text = tk.StringVar(value='— g')
         self.gain_text = tk.StringVar(value='— g')
         self.sensor_text = tk.StringVar(value=self.sensor)
@@ -77,14 +97,15 @@ class PanelDosificacion:
         self.planta_virtual = tk.StringVar(value='Ensayo posterior')
         self.manual = self.scroll_tab(notebook, 'Control manual')
         self.mass_card(self.manual)
+        self.manual_controls()
         if self.virtual:
             self.controles_virtuales()
-        self.manual_controls()
         self.scale_controls()
-        self.dose_tab = self.scroll_tab(notebook, 'Dosificación')
+        self.diagnostics(self.manual)
+        self.dose_tab = self.scroll_tab(notebook, 'Dosificación', graficas=True)
         self.mass_card(self.dose_tab, experiment=True)
         self.dose_controls()
-        self.pattern_tab = self.scroll_tab(notebook, 'Experimentos')
+        self.pattern_tab = self.scroll_tab(notebook, 'Experimentos', graficas=True)
         self.mass_card(self.pattern_tab, experiment=True)
         self.pattern_controls()
         self.fill_patterns()
@@ -120,68 +141,152 @@ class PanelDosificacion:
         except (OSError,ValueError) as exc:
             messagebox.showerror('Perfil',str(exc),parent=self.root)
 
-    def scroll_tab(self, notebook, title):
-        outer = ttk.Frame(notebook)
+    def button(self, parent, text, command, kind='secondary', **kwargs):
+        colors = {
+            'primary': (VERDE, BLANCO, '#185322'),
+            'stop': (ROJO, BLANCO, '#8C1717'),
+            'secondary': (VERDE_SUAVE, '#174D23', '#D4EAD6'),
+        }
+        bg, fg, active = colors[kind]
+        options = dict(bg=bg, fg=fg, activebackground=active, activeforeground=fg,
+                       disabledforeground='#AFC0B0' if kind!='secondary' else '#829184',
+                       relief='flat', bd=0, font=('Arial',10,'bold'), padx=9, pady=5,
+                       cursor='hand2')
+        options.update(kwargs)
+        return tk.Button(parent,text=text,command=command,**options)
+
+    def card(self, parent, title=None, hint=None):
+        outer = tk.Frame(parent, bg=BLANCO, highlightthickness=1,
+                         highlightbackground=BORDE)
+        if title:
+            header = tk.Frame(outer, bg=BLANCO)
+            header.pack(fill='x', padx=10, pady=(7, 4))
+            tk.Label(header, text=title, font=('Arial', 11, 'bold'),
+                     bg=BLANCO, fg=TINTA).pack(anchor='w')
+            if hint:
+                tk.Label(header, text=hint, font=('Arial', 9), bg=BLANCO,
+                         fg=MUTED, wraplength=330, justify='left').pack(anchor='w')
+        return outer
+
+    def scroll_tab(self, notebook, title, graficas=False):
+        outer = tk.Frame(notebook, bg=FONDO)
         notebook.add(outer, text=title)
-        canvas = tk.Canvas(outer, bg='#F3F6F4', highlightthickness=0)
-        bar = ttk.Scrollbar(outer, orient='vertical', command=canvas.yview)
+        # Los indicadores y las acciones de operación no se desplazan con los parámetros.
+        hud = tk.Frame(outer, bg=FONDO)
+        hud.pack(fill='x', padx=8, pady=(7, 2))
+        actions = tk.Frame(outer, bg=FONDO)
+        actions.pack(fill='x', padx=8, pady=(3, 6))
+        area = tk.Frame(outer, bg=FONDO)
+        area.pack(fill='both', expand=True, padx=8, pady=(0, 6))
+        area.rowconfigure(0, weight=1)
+        area.columnconfigure(0, weight=3 if graficas else 1)
+        scroll = tk.Frame(area, bg=FONDO)
+        scroll.grid(row=0, column=0, sticky='nsew', padx=(0, 6 if graficas else 0))
+        right = None
+        if graficas:
+            area.columnconfigure(1, weight=2, minsize=265)
+            right = tk.Frame(area, bg=FONDO)
+            right.grid(row=0, column=1, sticky='nsew')
+        canvas = tk.Canvas(scroll, bg=FONDO, highlightthickness=0, width=1, height=1,
+                           yscrollincrement=16)
+        bar = ttk.Scrollbar(scroll, orient='vertical', command=canvas.yview)
         bar.pack(side='right', fill='y')
         canvas.pack(side='left', fill='both', expand=True)
         canvas.configure(yscrollcommand=bar.set)
-        body = ttk.Frame(canvas, padding=(8,4))
+        body = tk.Frame(canvas, bg=FONDO)
         win = canvas.create_window((0,0), window=body, anchor='nw')
         body.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>', lambda e: canvas.itemconfigure(win, width=e.width))
+        self.tab_ui[body] = {'hud': hud, 'actions': actions, 'right': right,
+                             'canvas': canvas}
+
         def wheel(event):
-            # No capturar el ratón de otras pestañas ni de cuadros de diálogo.
             if notebook.select() != str(outer):
                 return
             w = event.widget
-            while w is not None and w is not outer:
+            while w is not None and w is not scroll:
                 w = getattr(w, 'master', None)
-            if w is outer:
-                delta = -int(event.delta/120) if event.delta else (-1 if event.num==4 else 1)
-                canvas.yview_scroll(delta, 'units')
+            if w is not scroll:
+                return
+            # No cambiar el scroll de un ComboBox abierto.
+            delta = (-max(1, abs(int(event.delta/120))) if event.delta>0 else
+                     max(1, abs(int(event.delta/120)))) if event.delta else (-1 if event.num==4 else 1)
+            canvas.yview_scroll(delta, 'units')
         notebook.bind_all('<MouseWheel>', wheel, add='+')
         notebook.bind_all('<Button-4>', wheel, add='+')
         notebook.bind_all('<Button-5>', wheel, add='+')
         return body
 
     def mass_card(self, parent, experiment=False):
-        box = ttk.LabelFrame(parent, text='HX711 · Ganancia de peso')
-        box.pack(fill='x', pady=(0,4))
-        for title, variable in [('Total vaso + contenido', self.mass_text),
-                                ('Polvo desde tara', self.gain_text)]:
-            f = ttk.Frame(box)
-            f.pack(side='left', padx=10, pady=3)
-            ttk.Label(f, text=title, font=('Arial',9)).pack(anchor='w')
-            ttk.Label(f, textvariable=variable, font=('Arial',17,'bold'), foreground='#2E8B1A').pack(anchor='w')
-        tare = ttk.Button(box,text='Tara (sin vaso)',command=self.tare_scale)
-        tare.pack(side='right',padx=5)
+        hud = self.tab_ui[parent]['hud']
+        indicators = tk.Frame(hud, bg=FONDO)
+        indicators.pack(fill='x')
+        for col, (title, var, color) in enumerate((
+                ('MASA TOTAL', self.mass_text, TINTA),
+                ('POLVO DOSIFICADO', self.gain_text, VERDE),
+                ('VUELTAS', self.turn_text, TINTA),
+                ('ESTADO', self.phase_text, VERDE))):
+            indicators.columnconfigure(col, weight=1, uniform='metricas')
+            tile = tk.Frame(indicators, bg=VERDE_SUAVE if col==1 else BLANCO,
+                            highlightthickness=1, highlightbackground=BORDE)
+            tile.grid(row=0, column=col, sticky='nsew', padx=(0, 5 if col<3 else 0))
+            bg = VERDE_SUAVE if col==1 else BLANCO
+            tk.Label(tile, text=title, bg=bg, fg=MUTED, font=('Arial', 9, 'bold')).pack(
+                anchor='w', padx=8, pady=(5, 0))
+            value = tk.Label(tile, textvariable=var, bg=bg, fg=color,
+                             font=('Arial', 13 if col==3 else 20, 'bold'),
+                             anchor='w')
+            value.pack(fill='x', padx=8, pady=(0, 5 if col!=3 else 10))
+            if col==3:
+                self.phase_widgets.append(value)
+        status = tk.Frame(hud, bg=BLANCO, highlightthickness=1, highlightbackground=BORDE)
+        status.pack(fill='x', pady=(4, 0))
+        tk.Label(status, textvariable=self.vessel_short, bg=BLANCO, fg=TINTA,
+                 font=('Arial', 10, 'bold')).pack(side='left', padx=8, pady=3)
+        if self.virtual:
+            cup = ttk.Checkbutton(status, text='Vaso colocado', variable=self.vaso_virtual,
+                                  style='Banco.TCheckbutton',
+                                  command=lambda: self.simular('SIM_CUP '+str(int(self.vaso_virtual.get()))))
+            cup.pack(side='left', padx=(2, 6))
+            self.cup_buttons.append(cup)
+        tare = self.button(status, 'Tara (sin vaso)', self.tare_scale, pady=3)
+        tare.pack(side='right', padx=4, pady=2)
         self.tare_buttons.append(tare)
-        ttk.Label(parent,textvariable=self.vessel_text,wraplength=700).pack(anchor='w')
-        ttk.Label(parent,textvariable=self.count_text,foreground='#174D0B').pack(anchor='w')
-        ttk.Label(parent,textvariable=self.link_reason,wraplength=700,foreground='#4B5E54').pack(anchor='w',pady=(0,4))
-        ttk.Label(parent,textvariable=self.status,wraplength=700).pack(anchor='w')
-        ttk.Label(parent,textvariable=self.sensor_text,wraplength=700).pack(anchor='w')
+        # Motivo de bloqueo visible aunque se esté desplazando por parámetros.
+        tk.Label(hud, textvariable=self.link_reason, bg=FONDO, fg=MUTED,
+                 font=('Arial', 9), anchor='w', justify='left', wraplength=720).pack(fill='x', pady=(2,0))
+
+    def diagnostics(self, parent):
+        box = self.card(parent, 'Diagnóstico y mensajes')
+        box.pack(fill='x', pady=(0, 8))
+        for variable in (self.vessel_text, self.count_text, self.motor_text,
+                         self.sensor_text, self.status, self.trial_text):
+            tk.Label(box, textvariable=variable, bg=BLANCO, fg=MUTED,
+                     font=('Arial', 9), justify='left', anchor='w',
+                     wraplength=320 if self.tab_ui[parent]['right'] is not None else 690
+                     ).pack(fill='x', padx=10, pady=3)
 
     def controles_virtuales(self):
-        box = ttk.LabelFrame(self.manual,text='Banco virtual · entradas de prueba (no accionan hardware)')
-        box.pack(fill='x',pady=4)
-        self.cup_button = ttk.Checkbutton(box,text='Vaso colocado (102,4 g)',variable=self.vaso_virtual,
-                          command=lambda: self.simular('SIM_CUP '+str(int(self.vaso_virtual.get()))))
-        self.cup_button.grid(row=0,column=0,sticky='w',padx=4)
-        self.flow_button = ttk.Checkbutton(box,text='Flujo de polvo disponible',variable=self.flujo_virtual,
-                          command=lambda: self.simular('SIM_FLOW '+str(int(self.flujo_virtual.get()))))
-        self.flow_button.grid(row=0,column=1,sticky='w',padx=4)
-        ttk.Label(box,text='Sensor').grid(row=1,column=0,sticky='w')
-        self.hx_box = ttk.Combobox(box,textvariable=self.fallo_virtual,values=['Normal','Sin señal','Saturación'],state='readonly',width=15)
-        self.hx_box.grid(row=1,column=1,sticky='ew')
+        box = self.card(self.manual, 'Simulación y fallos', 'Estas entradas no accionan hardware real.')
+        box.pack(fill='x', pady=(0, 8))
+        fields = tk.Frame(box, bg=BLANCO)
+        fields.pack(fill='x', padx=10, pady=(0,8))
+        self.cup_button = self.cup_buttons[0]
+        self.flow_button = ttk.Checkbutton(fields,text='Flujo de polvo disponible',variable=self.flujo_virtual,
+                            style='Banco.TCheckbutton',
+                            command=lambda: self.simular('SIM_FLOW '+str(int(self.flujo_virtual.get()))))
+        self.flow_button.grid(row=0,column=0,columnspan=2,sticky='w',pady=3)
+        tk.Label(fields,text='Sensor HX711',bg=BLANCO,fg=TINTA,font=('Arial',10)).grid(row=1,column=0,sticky='w')
+        self.hx_box = ttk.Combobox(fields,textvariable=self.fallo_virtual,values=['Normal','Sin señal','Saturación'],
+                                    state='readonly',width=16,style='Banco.TCombobox')
+        self.hx_box.grid(row=1,column=1,sticky='ew',padx=8,pady=3)
         self.hx_box.bind('<<ComboboxSelected>>',lambda e:self.simular('SIM_HX '+{'Normal':'NORMAL','Sin señal':'TIMEOUT','Saturación':'SATURATED'}[self.fallo_virtual.get()]))
-        ttk.Label(box,text='Planta simulada').grid(row=2,column=0,sticky='w')
-        self.plant_box = ttk.Combobox(box,textvariable=self.planta_virtual,values=['Ensayo posterior','Calibración inicial'],state='readonly',width=20)
-        self.plant_box.grid(row=2,column=1,sticky='ew')
+        tk.Label(fields,text='Planta simulada',bg=BLANCO,fg=TINTA,font=('Arial',10)).grid(row=2,column=0,sticky='w')
+        self.plant_box = ttk.Combobox(fields,textvariable=self.planta_virtual,values=['Ensayo posterior','Calibración inicial'],
+                                       state='readonly',width=20,style='Banco.TCombobox')
+        self.plant_box.grid(row=2,column=1,sticky='ew',padx=8,pady=3)
         self.plant_box.bind('<<ComboboxSelected>>',lambda e:self.simular('SIM_PLANT '+('ENSAYO' if self.planta_virtual.get()=='Ensayo posterior' else 'INICIAL')))
+        fields.columnconfigure(1,weight=1)
 
     def simular(self, cmd):
         if self.virtual and self.ready:
@@ -289,6 +394,10 @@ class PanelDosificacion:
             else:
                 vessel = 'Sin vaso detectado'
             self.vessel_text.set(f'{vessel} · Umbral > {self.scale_settings.presence_threshold_g:g} g')
+            self.vessel_short.set(
+                'Dosificación física no disponible' if not self.virtual else
+                'HX711: fallo de lectura' if not self.fresh() and self.fallo_virtual.get()!='Normal' else vessel)
+            self.turn_text.set(f'{self.step_pulses/self.step_spr:.2f}')
             self.motor_text.set(f'DC: {"activo" if self.dc_busy else "detenido"} · Tornillo: {"activo" if self.x_busy else "detenido"}')
             self.update_controls()
             self.draw_graph()
@@ -307,173 +416,270 @@ class PanelDosificacion:
         ambos = idle and not self.dc_busy and not self.x_busy
         estado(self.pattern_start,ambos)
         estado(self.dose_start,ambos and self.tare_ready and self.fresh())
+        estado(self.target_entry,not self.ocupado)
         estado(self.dose_stop,habilitado and self.ocupado)
         estado(self.pattern_stop,habilitado and self.ocupado)
         for button in self.tare_buttons:
             estado(button,ambos)
         if self.virtual:
-            estado(self.cup_button, habilitado and not self.tare_pending and self.puede_iniciar())
+            for cup in self.cup_buttons:
+                estado(cup, habilitado and not self.tare_pending and self.puede_iniciar())
             estado(self.flow_button, habilitado)
             self.hx_box.configure(state='readonly' if habilitado else 'disabled')
             self.plant_box.configure(state='readonly' if ambos else 'disabled')
         if not self.virtual:
-            reason='Dosificación física pendiente de firmware unificado. Usa --arduino-virtual para ensayar.'
+            reason='Dosificación física pendiente · usa Arduino virtual para ensayar.'
         elif not habilitado:
-            reason='Conecta Arduino virtual desde la barra de conexión.'
+            reason='Conecta Arduino virtual para activar los controles.'
         elif not self.puede_iniciar():
-            reason='Banda, bomba o pago activos: espera que termine el ciclo.'
+            reason='Banda, bomba o pago en curso · controles bloqueados.'
         elif self.tare_pending:
             reason='Tara en curso: plataforma vacía.'
         elif self.phase!='idle':
-            reason=f'Ensayo activo: {self.phase}.'
+            reason='Ensayo activo · puedes detenerlo sin salir de la pestaña.'
         elif self.dc_busy or self.x_busy:
             reason='Control manual activo.'
         else:
-            reason='Listo para pruebas de mantenimiento. No inicia pedidos de clientes.'
+            reason='Listo para pruebas de mantenimiento.'
         self.link_reason.set(reason)
+        self.actualizar_panel_visual(habilitado)
+
+    def actualizar_panel_visual(self, habilitado):
+        """Presentación del estado: no cambia el protocolo ni decide el control."""
+        if not habilitado:
+            phase, color = ('No disponible' if not self.virtual else 'Sin conexión'), MUTED
+        elif self.tare_pending:
+            phase, color = 'Tarando', AMBAR
+        elif self.phase == 'pending':
+            phase, color = 'Iniciando', AMBAR
+        elif self.phase == 'settling':
+            phase, color = 'Asentamiento', AMBAR
+        elif self.phase == 'running':
+            phase = {'priming': 'Preagitación', 'feeding': 'Alimentación',
+                     'draining': 'Descarga residual'}.get(self.dose.get('stage') if self.dose else '', 'Ensayo activo')
+            color = VERDE
+        elif self.dc_busy or self.x_busy:
+            phase, color = 'Control manual', VERDE
+        elif not self.puede_iniciar():
+            phase, color = 'Bloqueado', AMBAR
+        elif not self.tare_ready or not self.fresh():
+            phase, color = 'Sin masa válida', AMBAR
+        else:
+            phase, color = 'En espera', VERDE
+        self.phase_text.set(phase)
+        for label in self.phase_widgets:
+            label.configure(fg=color)
+        if self.trial and self.trial.closed:
+            meta = self.trial.meta
+            status = {'completed': 'Ensayo finalizado', 'target_reached': 'Objetivo alcanzado',
+                      'drain_turn_limit': 'Límite de descarga', 'feed_limit_reached': 'Límite de alimentación',
+                      'aborted': 'Ensayo detenido', 'vessel_removed': 'Vaso retirado',
+                      'sensor_error': 'Fallo del sensor', 'mass_stale': 'Masa no actualizada',
+                      'connection_lost': 'Conexión perdida', 'timeout':'Tiempo agotado',
+                      'start_failed':'Error al iniciar', 'send_failed':'Error de envío',
+                      'start_not_confirmed':'Inicio sin confirmar', 'screw_start_not_confirmed':'Tornillo sin confirmar',
+                      'agitator_cut_not_confirmed':'Corte sin confirmar',
+                      'protocol_or_log_error':'Error de registro o protocolo',
+                      'error':'Ensayo interrumpido'}.get(meta.get('status'), 'Ensayo interrumpido')
+            dose = meta.get('dispensed_g')
+            error = meta.get('target_error_g')
+            if dose is None:
+                detail = 'Sin medición final'
+            elif error is not None:
+                within = 'Dentro de tolerancia' if meta.get('within_configured_tolerance') is True else 'Fuera de tolerancia'
+                detail = f'{dose:.3f} g · Error {error:+.3f} g\n{within}'
+            else:
+                detail = f'{dose:.3f} g · {self.step_pulses/self.step_spr:.2f} vueltas'
+            self.result_short.set(f'{status}\n{detail}')
+        elif self.phase != 'idle':
+            self.result_short.set(f'{phase} · registrando…')
+        else:
+            self.result_short.set('Sin ensayo todavía')
 
     def var(self, value):
         return tk.StringVar(value=str(value))
 
 
-    def field(self, parent, row, title, var, options=None):
-        ttk.Label(parent, text=title, wraplength=235, justify='left').grid(row=row, column=0, sticky='w', pady=3, padx=(0, 5))
-        w = ttk.Combobox(parent, textvariable=var, values=options, state='readonly', width=15) if options else ttk.Entry(parent, textvariable=var, width=14)
-        w.grid(row=row, column=1, sticky='ew', pady=3)
+    def field(self, parent, row, title, var, options=None, width=13):
+        tk.Label(parent, text=title, bg=BLANCO, fg=TINTA, font=('Arial', 10),
+                 wraplength=170, justify='left').grid(row=row, column=0, sticky='w', pady=4, padx=(0, 6))
+        if options:
+            w = ttk.Combobox(parent, textvariable=var, values=options, state='readonly',
+                             width=width, font=('Arial',10), style='Banco.TCombobox')
+        else:
+            w = ttk.Entry(parent, textvariable=var, width=width, font=('Arial',10),
+                          style='Banco.TEntry')
+        w.grid(row=row, column=1, sticky='ew', pady=4)
         parent.columnconfigure(1, weight=1)
         return w
 
+    def form_card(self, parent, title):
+        box = self.card(parent, title)
+        box.pack(fill='x', pady=(0, 7))
+        form = tk.Frame(box, bg=BLANCO)
+        form.pack(fill='x', padx=10, pady=(0,8))
+        return form
 
     def manual_controls(self):
-        row = ttk.Frame(self.manual)
-        row.pack(fill='x')
-        row.columnconfigure(0, weight=1, uniform='motor')
-        row.columnconfigure(1, weight=1, uniform='motor')
-        dc = ttk.LabelFrame(row, text='Agitador · Motor DC')
-        dc.grid(row=0, column=0, sticky='nsew', padx=(0, 8))
-        step = ttk.LabelFrame(row, text='Tornillo · Motor a pasos X')
-        step.grid(row=0, column=1, sticky='nsew', padx=(8, 0))
+        # Acciones fijas; el ajuste de parámetros puede desplazarse.
+        actions = self.tab_ui[self.manual]['actions']
+        for col in (0,1):
+            actions.columnconfigure(col, weight=1, uniform='motor')
+        dc_actions = tk.Frame(actions, bg=FONDO)
+        dc_actions.grid(row=0,column=0,sticky='ew',padx=(0,5))
+        x_actions = tk.Frame(actions, bg=FONDO)
+        x_actions.grid(row=0,column=1,sticky='ew')
+        self.dc_start = self.button(dc_actions,'Girar DC',lambda:self.manual_dc(False),'primary')
+        self.dc_cycle = self.button(dc_actions,'Alternar',lambda:self.manual_dc(True))
+        self.dc_stop = self.button(dc_actions,'Detener DC',lambda:self.send('DCSTOP'),'stop')
+        for b in (self.dc_start,self.dc_cycle,self.dc_stop):
+            b.pack(side='left',fill='x',expand=True,padx=(0,3))
+        self.x_start = self.button(x_actions,'Iniciar tornillo',self.manual_step,'primary')
+        self.x_stop = self.button(x_actions,'Detener tornillo',lambda:self.send('XSTOP'),'stop')
+        self.x_start.pack(side='left',fill='x',expand=True,padx=(0,3))
+        self.x_stop.pack(side='left',fill='x',expand=True)
+        row = tk.Frame(self.manual,bg=FONDO)
+        row.pack(fill='x',pady=(0,6))
+        for col in (0,1):
+            row.columnconfigure(col,weight=1,uniform='motor')
+        dc_box = self.card(row,'Agitador DC')
+        dc_box.grid(row=0,column=0,sticky='nsew',padx=(0,5))
+        step_box = self.card(row,'Tornillo sinfín')
+        step_box.grid(row=0,column=1,sticky='nsew')
+        dc = tk.Frame(dc_box,bg=BLANCO)
+        dc.pack(fill='x',padx=10,pady=(0,8))
+        step = tk.Frame(step_box,bg=BLANCO)
+        step.pack(fill='x',padx=10,pady=(0,8))
         self.d_pwm, self.d_time, self.d_pause, self.d_dir = [self.var(x) for x in (150, 5, 1, 'Horario')]
-        for i, (title, v) in enumerate([('PWM (0–255)', self.d_pwm), ('Encendido por sentido (s)', self.d_time), ('Pausa de inversión (s)', self.d_pause)]):
-            self.field(dc, i, title, v)
+        self.field(dc,0,'PWM (0–255)',self.d_pwm)
         slider = ttk.Scale(dc, from_=0, to=255, command=lambda n: self.d_pwm.set(str(round(float(n)))))
         slider.set(150)
-        slider.grid(row=3, columnspan=2, sticky='ew')
-        self.field(dc, 4, 'Dirección', self.d_dir, ['Horario', 'Antihorario'])
-        self.dc_start = ttk.Button(dc, text='Girar DC por tiempo', style='Go.TButton', command=lambda: self.manual_dc(False))
-        self.dc_start.grid(row=5, columnspan=2, sticky='ew', pady=6)
-        self.dc_cycle = ttk.Button(dc, text='Horario + antihorario', command=lambda: self.manual_dc(True))
-        self.dc_cycle.grid(row=6, columnspan=2, sticky='ew', pady=6)
-        self.dc_stop = ttk.Button(dc, text='Detener DC', style='Stop.TButton', command=lambda: self.send('DCSTOP'))
-        self.dc_stop.grid(row=7, columnspan=2, sticky='ew')
+        slider.grid(row=1,columnspan=2,sticky='ew',pady=(0,4))
+        self.field(dc,2,'Tiempo por sentido (s)',self.d_time)
+        self.field(dc,3,'Pausa de inversión (s)',self.d_pause)
+        self.field(dc,4,'Sentido',self.d_dir,['Horario','Antihorario'])
         self.x_steps, self.x_speed, self.x_qty, self.x_mode, self.x_dir = [self.var(x) for x in (200, 100, 1, 'Vueltas', 'Horario')]
-        for i, (title, v) in enumerate([('Pasos por vuelta', self.x_steps), ('Velocidad (pasos/s)', self.x_speed), ('Cantidad (pasos o vueltas)', self.x_qty)]):
-            self.field(step, i, title, v)
-        self.field(step, 3, 'Modo', self.x_mode, ['Vueltas', 'Pasos', 'Continuo'])
-        self.field(step, 4, 'Dirección', self.x_dir, ['Horario', 'Antihorario'])
-        self.x_start = ttk.Button(step, text='Iniciar tornillo', style='Go.TButton', command=self.manual_step)
-        self.x_start.grid(row=5, columnspan=2, sticky='ew', pady=6)
-        self.x_stop = ttk.Button(step, text='Detener tornillo', style='Stop.TButton', command=lambda: self.send('XSTOP'))
-        self.x_stop.grid(row=6, columnspan=2, sticky='ew', pady=6)
-        self.zero_btn = ttk.Button(step, text='Poner contador a cero', command=self.reset_counter)
-        self.zero_btn.grid(row=7, columnspan=2, sticky='ew')
-        self.motor_text = tk.StringVar(value='DC detenido · Tornillo detenido')
-        ttk.Label(self.manual, textvariable=self.motor_text).pack(anchor='w', pady=16)
-        ttk.Label(self.manual, text='La tara manual requiere retirar el vaso y detener los motores. El registro de ensayos está en Experimentos.', wraplength=650).pack(anchor='w')
+        for i,(title,var) in enumerate([('Pasos por vuelta',self.x_steps),('Velocidad (pasos/s)',self.x_speed),
+                                       ('Cantidad (pasos o vueltas)',self.x_qty)]):
+            self.field(step,i,title,var)
+        self.field(step,3,'Modo',self.x_mode,['Vueltas','Pasos','Continuo'])
+        self.field(step,4,'Sentido',self.x_dir,['Horario','Antihorario'])
+        self.zero_btn = self.button(step,'Poner contador a cero',self.reset_counter)
+        self.zero_btn.grid(row=5,columnspan=2,sticky='ew',pady=(3,0))
 
+    def graph_panel(self,parent):
+        right = self.tab_ui[parent]['right']
+        box = self.card(right)
+        box.pack(fill='both',expand=True)
+        header = tk.Frame(box,bg=BLANCO)
+        header.pack(fill='x',padx=9,pady=(7,2))
+        tk.Label(header,text='Ganancia de peso',bg=BLANCO,fg=TINTA,
+                 font=('Arial',11,'bold')).pack(side='left')
+        tk.Label(header,text='g · tiempo (s)',bg=BLANCO,fg=MUTED,font=('Arial',9)).pack(side='right')
+        footer = tk.Frame(box,bg=BLANCO)
+        footer.pack(side='bottom',fill='x',padx=8,pady=(3,7))
+        tk.Label(footer,textvariable=self.result_short,bg=BLANCO,fg=TINTA,
+                 font=('Arial',10,'bold'),justify='left',wraplength=255).pack(anchor='w',pady=(0,4))
+        self.button(footer,'Exportar CSV',self.export_csv).pack(fill='x')
+        graph = tk.Canvas(box,bg=BLANCO,height=100,width=1,highlightthickness=0)
+        graph.pack(fill='both',expand=True,padx=4)
+        graph.bind('<Configure>',lambda e:self.draw_graph())
+        return graph
 
     def pattern_controls(self):
-        layout = ttk.Frame(self.pattern_tab)
-        layout.pack(fill='x')
-        layout.columnconfigure(0, weight=1)
-        layout.columnconfigure(1, weight=1)
-        editor = ttk.LabelFrame(layout, text='Patrón · Tareas simultáneas')
-        editor.grid(row=0, column=0, sticky='nsew', padx=(0, 10))
-        self.pattern_select = ttk.Combobox(editor, state='readonly')
-        self.pattern_select.grid(row=0, columnspan=2, sticky='ew')
-        self.pattern_select.bind('<<ComboboxSelected>>', self.load_pattern)
-        self.p = {k: self.var(v) for k, v in [('name', 'Nuevo patrón'), ('steps', 200), ('turns', 5), ('speed', 100),
-            ('x_dir', 'Horario'), ('pwm', 150), ('dc_dir', 'Horario'), ('on', 1), ('interval', 3), ('delay', 0), ('settle', 2), ('dc_mode', 'Sentido fijo'), ('reverse_pause', 0.5)]}
-        fields = [('Nombre', 'name'), ('Pasos por vuelta', 'steps'), ('Vueltas del tornillo', 'turns'), ('Velocidad tornillo (pasos/s)', 'speed'),
-                  ('Sentido tornillo', 'x_dir'), ('PWM agitador (0–255)', 'pwm'), ('Primer sentido agitador', 'dc_dir'), ('Modo agitador', 'dc_mode'), ('Pausa de inversión (s)', 'reverse_pause'),
-                  ('Duración POR SENTIDO (s)', 'on'), ('Intervalo ENTRE INICIOS (s)', 'interval'), ('Primera activación tras (s)', 'delay'), ('Asentamiento final (s)', 'settle')]
-        for i, (title, key) in enumerate(fields, 1):
-            self.field(editor, i, title, self.p[key], ['Horario', 'Antihorario'] if key.endswith('dir') else ['Sentido fijo', 'Alternar activaciones', 'Ambos sentidos por ciclo'] if key == 'dc_mode' else None)
-        self.agitate = tk.BooleanVar(value=True)
-        ttk.Checkbutton(editor, text='Agitador activo junto al tornillo', variable=self.agitate, state='disabled').grid(row=14, columnspan=2, sticky='w')
-        ttk.Button(editor, text='Guardar / actualizar por nombre', command=self.save_pattern).grid(row=15, columnspan=2, sticky='ew', pady=6)
-        ttk.Button(editor, text='Eliminar patrón seleccionado', command=self.delete_pattern).grid(row=16, columnspan=2, sticky='ew')
-        results = ttk.LabelFrame(layout, text='Ensayo · Registro automático')
-        results.grid(row=0, column=1, sticky='nsew')
+        actions = self.tab_ui[self.pattern_tab]['actions']
         self.without_mass = tk.BooleanVar(value=False)
-        ttk.Checkbutton(results, text='Permitir prueba sin masa (datos vacíos)', variable=self.without_mass).pack(anchor='w')
-        ttk.Label(results, text='Finaliza al completar las vueltas del tornillo; se apagan ambos motores.', wraplength=260, justify='left').pack(anchor='w', pady=4)
-        self.pattern_start = ttk.Button(results, text='▶  Tarar vaso e iniciar experimento', style='Go.TButton', command=self.start_pattern)
-        self.pattern_start.pack(fill='x', pady=8)
-        self.pattern_stop = ttk.Button(results, text='Detener ensayo', style='Stop.TButton', command=self.stop_all)
-        self.pattern_stop.pack(fill='x')
-        ttk.Label(results, textvariable=self.trial_text, wraplength=285, justify='left').pack(anchor='w', pady=10)
-        self.graph = tk.Canvas(results, bg='white', height=210, highlightthickness=0)
-        self.graph.pack(fill='x', pady=8)
-        self.graph.bind('<Configure>', lambda e: self.draw_graph())
-        ttk.Button(results, text='Exportar CSV del último ensayo…', command=self.export_csv).pack(fill='x')
-        ttk.Label(results, text='CSV y JSON: lecturas, eventos y estados de motores. La masa final se promedia tras el asentamiento.', wraplength=260, justify='left').pack(anchor='w', pady=12)
-        self.events = tk.Listbox(self.pattern_tab, height=5, bg='white', fg='#29465c', relief='flat', font=('Consolas', 9))
-        self.events.pack(fill='x', pady=12)
-
+        ttk.Checkbutton(actions,text='Ensayo sin masa',variable=self.without_mass).pack(side='left',padx=4)
+        self.pattern_stop = self.button(actions,'Detener ensayo',self.stop_all,'stop')
+        self.pattern_stop.pack(side='right',padx=(3,0))
+        self.pattern_start = self.button(actions,'Iniciar experimento',self.start_pattern,'primary')
+        self.pattern_start.pack(side='right')
+        self.graph = self.graph_panel(self.pattern_tab)
+        box = self.card(self.pattern_tab,'Patrón experimental')
+        box.pack(fill='x',pady=(0,7))
+        self.pattern_select = ttk.Combobox(box,state='readonly',style='Banco.TCombobox',font=('Arial',10))
+        self.pattern_select.pack(fill='x',padx=10,pady=(0,5))
+        self.pattern_select.bind('<<ComboboxSelected>>',self.load_pattern)
+        self.p = {k: self.var(v) for k,v in [('name','Nuevo patrón'),('steps',200),('turns',5),('speed',100),
+            ('x_dir','Horario'),('pwm',150),('dc_dir','Horario'),('on',1),('interval',3),('delay',0),
+            ('settle',2),('dc_mode','Sentido fijo'),('reverse_pause',0.5)]}
+        named = tk.Frame(box,bg=BLANCO)
+        named.pack(fill='x',padx=10,pady=(0,4))
+        self.field(named,0,'Nombre',self.p['name'])
+        buttons = tk.Frame(box,bg=BLANCO)
+        buttons.pack(fill='x',padx=10,pady=(0,8))
+        self.button(buttons,'Guardar patrón',self.save_pattern).pack(side='left',expand=True,fill='x',padx=(0,3))
+        self.button(buttons,'Eliminar',self.delete_pattern).pack(side='left')
+        torque = self.form_card(self.pattern_tab,'Tornillo')
+        fields = [('Pasos por vuelta','steps'),('Vueltas objetivo','turns'),('Velocidad (pasos/s)','speed'),('Sentido','x_dir')]
+        for i,(title,key) in enumerate(fields):
+            self.field(torque,i,title,self.p[key],['Horario','Antihorario'] if key=='x_dir' else None)
+        ag = self.form_card(self.pattern_tab,'Agitación simultánea')
+        fields = [('PWM (0–255)','pwm'),('Primer sentido','dc_dir'),('Modo','dc_mode'),('Pausa de inversión (s)','reverse_pause'),
+                  ('Duración por sentido (s)','on'),('Intervalo entre inicios (s)','interval'),('Primera activación tras (s)','delay'),
+                  ('Asentamiento final (s)','settle')]
+        for i,(title,key) in enumerate(fields):
+            self.field(ag,i,title,self.p[key],['Horario','Antihorario'] if key=='dc_dir' else
+                ['Sentido fijo','Alternar activaciones','Ambos sentidos por ciclo'] if key=='dc_mode' else None,
+                width=20 if key=='dc_mode' else 13)
+        self.agitate = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ag,text='Agitador activo junto al tornillo',variable=self.agitate,
+                        state='disabled',style='Banco.TCheckbutton').grid(row=8,columnspan=2,sticky='w')
+        self.diagnostics(self.pattern_tab)
+        log = self.card(self.pattern_tab,'Eventos del ensayo')
+        log.pack(fill='x',pady=(0,6))
+        self.events = tk.Listbox(log,height=5,bg=BLANCO,fg=TINTA,relief='flat',font=('Consolas',9))
+        self.events.pack(fill='x',padx=8,pady=(0,8))
 
     def dose_controls(self):
-        acciones = ttk.Frame(self.dose_tab)
-        acciones.pack(fill='x', pady=(0, 6))
-        perfiles = ttk.Frame(self.dose_tab)
-        perfiles.pack(fill='x', pady=(0, 6))
-        ttk.Label(perfiles, text='Cargar perfil de control:').pack(side='left')
-        ttk.Button(perfiles, text='Último ensayo', command=lambda: self.cargar_perfil('ultimo')).pack(side='left', padx=5)
-        ttk.Button(perfiles, text='Inicial', command=lambda: self.cargar_perfil('inicial')).pack(side='left')
-        ttk.Button(perfiles, text='Guardar ajustes', command=self.guardar_perfil).pack(side='left', padx=4)
-        self.dose_preview = tk.StringVar(value='Calcula la previsión o ajusta los parámetros.')
-        ttk.Label(self.dose_tab, textvariable=self.dose_preview, wraplength=670).pack(anchor='w')
-        ttk.Label(self.dose_tab, textvariable=self.trial_text, wraplength=670).pack(anchor='w', pady=4)
-        box = ttk.LabelFrame(self.dose_tab, text='Parámetros · Alimentación y descarga residual')
-        box.pack(fill='x', pady=(0, 8))
         defaults = asdict(perfil_dosificacion())
         try:
             saved = json.loads((self.datos/'dosificacion.json').read_text(encoding='utf-8'))
-            saved.pop('pause_ms', None)  # Migración: el tornillo ya no tiene pausas de inversión.
+            saved.pop('pause_ms', None)
             plan = FeedTailPlan(**saved)
             plan.command()
             defaults = asdict(plan)
-        except (OSError, ValueError, TypeError):
+        except (OSError,ValueError,TypeError):
             pass
-        self.dose_vars = {k: self.var(('Horario' if int(v)==1 else 'Antihorario') if k=='screw_dir' else v) for k, v in defaults.items()}
-        fields = [
-            ('Objetivo de polvo (g del sensor)', 'target_g'),
-            ('Caudal con agitación (g/vuelta, sensor)', 'feed_g_per_turn'),
-            ('Residual después de cortar agitador (g, sensor)', 'residual_g'),
-            ('Vueltas máximas de descarga sin agitación', 'drain_turns'),
-            ('Margen adicional de corte anticipado (g)', 'cut_margin_g'),
-            ('Tolerancia para evaluar el resultado (g)', 'tolerance_g'),
-            ('Pasos por vuelta reales (microstepping incluido)', 'steps'),
-            ('Velocidad tornillo (pasos/s)', 'speed'),
-            ('Sentido fijo del tornillo', 'screw_dir'),
-            ('Ciclos de agitación antes del tornillo (0–10)', 'pre_agitation_cycles'),
-            ('PWM agitador (debe coincidir con los ensayos)', 'agitator_pwm'),
-            ('Tiempo del agitador por sentido (ms)', 'agitator_on_ms'),
-            ('Pausa de inversión del agitador (ms)', 'agitator_pause_ms'),
-            ('Asentamiento final (ms)', 'settle_ms'),
-            ('Multiplicador límite de vueltas de alimentación', 'feed_limit_multiplier')]
-        for i, (title, key) in enumerate(fields):
-            self.field(box, i, title, self.dose_vars[key], ['Horario', 'Antihorario'] if key=='screw_dir' else None)
-        ttk.Button(acciones, text='Calcular previsión', command=self.preview_dose).pack(side='left', padx=3)
-        self.dose_start = ttk.Button(acciones, text='Tarar vaso e iniciar dosis', style='Go.TButton', command=self.start_dose)
-        self.dose_start.pack(side='left', padx=3)
-        self.dose_stop = ttk.Button(acciones, text='Detener', style='Stop.TButton', command=self.stop_all)
-        self.dose_stop.pack(side='left', padx=3)
-        self.dose_graph = tk.Canvas(self.dose_tab, bg='white', height=210, highlightthickness=0)
-        self.dose_graph.pack(fill='x', pady=8)
-        self.dose_graph.bind('<Configure>', lambda e: self.draw_graph())
-        ttk.Button(self.dose_tab, text='Exportar CSV del último ensayo…', command=self.export_csv).pack(anchor='w')
-
+        self.dose_vars = {k:self.var(('Horario' if int(v)==1 else 'Antihorario') if k=='screw_dir' else v)
+                          for k,v in defaults.items()}
+        actions = self.tab_ui[self.dose_tab]['actions']
+        tk.Label(actions,text='Objetivo (g)',bg=FONDO,fg=TINTA,
+                 font=('Arial',10,'bold')).pack(side='left',padx=(0,4))
+        self.target_entry = ttk.Entry(actions,textvariable=self.dose_vars['target_g'],
+                                      width=6,font=('Arial',12,'bold'),style='Banco.TEntry')
+        self.target_entry.pack(side='left',padx=(0,6))
+        self.dose_stop = self.button(actions,'Detener dosis',self.stop_all,'stop')
+        self.dose_stop.pack(side='right',padx=(3,0))
+        self.dose_start = self.button(actions,'Iniciar dosis',self.start_dose,'primary')
+        self.dose_start.pack(side='right',padx=(3,0))
+        self.button(actions,'Previsión',self.preview_dose).pack(side='right')
+        self.dose_graph = self.graph_panel(self.dose_tab)
+        profiles = self.card(self.dose_tab,'Perfil de dosificación')
+        profiles.pack(fill='x',pady=(0,7))
+        row = tk.Frame(profiles,bg=BLANCO)
+        row.pack(fill='x',padx=9,pady=(0,5))
+        self.button(row,'Último ensayo',lambda:self.cargar_perfil('ultimo')).pack(side='left',padx=(0,3))
+        self.button(row,'Inicial',lambda:self.cargar_perfil('inicial')).pack(side='left',padx=(0,3))
+        self.button(row,'Guardar',self.guardar_perfil).pack(side='left')
+        self.dose_preview = tk.StringVar(value='Consulta la previsión del corte según el perfil.')
+        tk.Label(profiles,textvariable=self.dose_preview,bg=BLANCO,fg=VERDE,
+                 font=('Arial',10),wraplength=320,justify='left',anchor='w').pack(fill='x',padx=10,pady=(0,7))
+        groups = [
+            ('Corte por masa',[('Caudal (g/vuelta)','feed_g_per_turn'),('Residual previsto (g)','residual_g'),
+                               ('Descarga máxima (vueltas)','drain_turns'),('Margen (g)','cut_margin_g'),
+                               ('Tolerancia (g)','tolerance_g')]),
+            ('Tornillo',[('Pasos por vuelta','steps'),('Velocidad (pasos/s)','speed'),('Sentido fijo','screw_dir'),
+                         ('Factor límite alimentación','feed_limit_multiplier')]),
+            ('Agitador y asentamiento',[('Ciclos previos (0–10)','pre_agitation_cycles'),('PWM (1–255)','agitator_pwm'),
+                      ('Tiempo por sentido (ms)','agitator_on_ms'),('Pausa de inversión (ms)','agitator_pause_ms'),
+                      ('Asentamiento final (ms)','settle_ms')])]
+        for name,fields in groups:
+            form = self.form_card(self.dose_tab,name)
+            for i,(title,key) in enumerate(fields):
+                self.field(form,i,title,self.dose_vars[key],['Horario','Antihorario'] if key=='screw_dir' else None)
+        self.diagnostics(self.dose_tab)
+        self.preview_dose()
 
     def dose_plan(self):
         data = {k: v.get() for k, v in self.dose_vars.items()}
@@ -485,9 +691,10 @@ class PanelDosificacion:
     def preview_dose(self):
         try:
             _, v = self.dose_plan()
-            self.dose_preview.set(f"Apagar agitador a {v['cutoff_g']:.3f} g de polvo. "
-                f"Preagitación: {v['pre_agitation_ms']/1000:g} s. Previsión de alimentación: {v['feed_time_s_estimate']:.1f} s; corte total ≈ {v['total_cutoff_time_s_estimate']:.1f} s. "
-                f"después, hasta {v['drain_turns']:g} vueltas sin agitación. El corte real usa la balanza.")
+            self.dose_preview.set(f"Corte del agitador: {v['cutoff_g']:.3f} g\n"
+                f"Preagitación: {v['pre_agitation_ms']/1000:g} s · Alimentación ≈ {v['feed_time_s_estimate']:.1f} s\n"
+                f"Corte total ≈ {v['total_cutoff_time_s_estimate']:.1f} s · Descarga ≤ {v['drain_turns']:g} vueltas. "
+                "El corte real usa la balanza.")
         except ValueError as exc:
             messagebox.showerror('Previsión', str(exc))
 
@@ -611,16 +818,14 @@ class PanelDosificacion:
 
 
     def scale_controls(self):
-        box = ttk.LabelFrame(self.manual, text='Balanza · Parámetros configurables')
-        box.pack(fill='x', pady=(0, 12))
-        for i, (title, key) in enumerate([
-            ('Masa nominal del vaso (g)', 'vessel_mass_g'),
-            ('Umbral de presencia: masa > (g)', 'presence_threshold_g'),
-            ('Variación máxima para iniciar (g)', 'stability_range_g')]):
-            self.field(box, i, title, self.scale_vars[key])
-        ttk.Button(box, text='Aplicar y guardar parámetros', command=self.save_scale_settings).grid(row=3, columnspan=2, sticky='ew')
-        ttk.Label(box, text='Factor calibrado: 224 cuentas/g. La masa inicial se mide con el vaso colocado.').grid(row=4, columnspan=2, sticky='w', pady=6)
-
+        box = self.form_card(self.manual,'Balanza · HX711')
+        for i,(title,key) in enumerate([('Masa nominal del vaso (g)','vessel_mass_g'),
+                                      ('Umbral presencia (g)','presence_threshold_g'),
+                                      ('Variación máxima (g)','stability_range_g')]):
+            self.field(box,i,title,self.scale_vars[key])
+        self.button(box,'Aplicar y guardar',self.save_scale_settings).grid(row=3,columnspan=2,sticky='ew',pady=4)
+        tk.Label(box,text='Factor de calibración: 224 cuentas/g. Tara física con plataforma vacía.',
+                 bg=BLANCO,fg=MUTED,font=('Arial',9),wraplength=650,justify='left').grid(row=4,columnspan=2,sticky='w')
 
     def save_scale_settings(self):
         if self.phase != 'idle' or self.dc_busy or self.x_busy or self.controller_pattern or self.tare_pending:
@@ -1014,39 +1219,55 @@ class PanelDosificacion:
 
 
     def draw_graph(self):
-        for c in (self.graph, getattr(self, 'dose_graph', None)):
+        for c in (getattr(self,'graph',None), getattr(self,'dose_graph',None)):
             if c is not None:
                 self.draw_on_canvas(c)
 
 
     def draw_on_canvas(self, c):
         c.delete('all')
-        w = max(c.winfo_width(), 250)
-        h = 210
-        c.create_text(14, 14, text='Ganancia acumulada (g)', anchor='nw', fill='#17334b')
-        points = self.trial.points if self.trial else []
-        data = [(t, gain) for t, _, gain in points if gain is not None]
-        c.create_line(48, 35, 48, h-30, w-15, h-30, fill='#b8c7d0')
-        if not data:
-            c.create_text(w/2, h/2, text='Sin datos de masa', fill='#728895')
+        w, h = c.winfo_width(), c.winfo_height()
+        if not isinstance(h,(int,float)):  # dobles de prueba sin servidor gráfico
+            h = 140
+        if w<100 or h<70:
             return
-        xmin, xmax = 0, max(data[-1][0], 1)
-        ymin, ymax = min(0, min(v for _, v in data)), max(0, max(v for _, v in data))
-        if ymax-ymin < 0.001:
+        left, right, top, bottom = 36, w-9, 10, h-22
+        points = self.trial.points if self.trial else []
+        data = [(t,gain) for t,_,gain in points if gain is not None and math.isfinite(gain)]
+        c.create_line(left,top,left,bottom,right,bottom,fill=BORDE)
+        if not data:
+            c.create_text(w/2,h/2,text='Sin datos de masa',fill=MUTED,font=('Arial',10))
+            return
+        xmax = max(data[-1][0],1)
+        objetivo = self.trial.meta.get('target_g') if self.trial else None
+        ymin = min(0,min(g for _,g in data))
+        ymax = max(0,max(g for _,g in data),objetivo if objetivo is not None else 0)
+        if ymax-ymin<0.001:
             ymax = ymin+1
-        c.create_text(44, 38, text=f'{ymax:.2f}', anchor='e', fill='#728895')
-        c.create_text(44, h-30, text=f'{ymin:.2f}', anchor='e', fill='#728895')
-        c.create_text(w-15, h-12, text=f'{xmax:.1f} s', anchor='e', fill='#728895')
-        stride = max(1, len(data)//800)
-        selected = data[::stride]
-        if selected[-1] != data[-1]:
+        def xy(t,g):
+            return left+t/xmax*(right-left), bottom-(g-ymin)/(ymax-ymin)*(bottom-top)
+        for fraction in (0,0.5,1):
+            g = ymin+(ymax-ymin)*fraction
+            y = xy(0,g)[1]
+            c.create_line(left,y,right,y,fill='#E5ECE6')
+            c.create_text(left-4,y,text=f'{g:.1f}',anchor='e',fill=MUTED,font=('Arial',8))
+        for fraction in (0,0.5,1):
+            t=xmax*fraction
+            x=xy(t,ymin)[0]
+            c.create_text(x,bottom+8,text=f'{t:.0f}',anchor='n',fill=MUTED,font=('Arial',8))
+        if objetivo is not None:
+            y=xy(0,objetivo)[1]
+            c.create_line(left,y,right,y,fill='#A05B11',dash=(4,3),width=1)
+            c.create_text(right-3,max(top+5,y-7),text=f'Objetivo {objetivo:g} g',
+                          anchor='e',fill=AMBAR,font=('Arial',8))
+        selected=data[::max(1,len(data)//650)]
+        if selected[-1]!=data[-1]:
             selected.append(data[-1])
-        coords = []
-        for t, gain in selected:
-            coords.extend((48+t/xmax*(w-63), h-30-(gain-ymin)/(ymax-ymin)*(h-70)))
-        if len(coords) >= 4:
-            c.create_line(*coords, fill='#087f8c', width=2)
-
+        coords=[v for t,gain in selected for v in xy(t,gain)]
+        if len(coords)>=4:
+            c.create_line(*coords,fill=VERDE,width=2)
+        x,y=xy(*data[-1])
+        c.create_oval(x-2,y-2,x+2,y+2,fill=VERDE,outline='')
 
     def export_csv(self):
         if not self.trial:

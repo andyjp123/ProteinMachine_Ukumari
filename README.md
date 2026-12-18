@@ -65,18 +65,21 @@ La cabecera conserva una única conexión serie y un paro global. Las cuatro pes
 - **Dosificación:** objetivo, perfiles, previsión de corte, preagitación, alimentación,
   descarga residual y evaluación de la masa final.
 - **Experimentos:** editor de patrones, ensayo por vueltas, gráfica de ganancia de peso
-  y exportación CSV. Las pestañas del banco se desplazan verticalmente con la barra lateral.
+  y exportación CSV. La cabecera de masa, vueltas y estado y los botones de inicio/paro
+  quedan fijos: desplaza solo los parámetros mediante la barra lateral. En Dosificación
+  y Experimentos, la gráfica y el último resultado permanecen a la derecha. Puedes
+  colocar/retirar el vaso virtual o tarar desde cualquiera de las tres pestañas del banco.
 
 Para realizar la primera dosis virtual:
 
 1. Ve a Control manual, espera la tara automática (sin vaso) y activa **Vaso colocado
    (102,4 g)** en las entradas del banco virtual. Espera la lectura estable.
 2. Ve a Dosificación. El perfil predeterminado de una instalación nueva es **Último ensayo**.
-   Pulsa **Calcular previsión** y **Tarar vaso e iniciar dosis**. Al iniciar se mide la
+   Pulsa **Previsión** y **Iniciar dosis**. Al iniciar se mide la
    referencia del vaso en software; no se vuelve a tarar físicamente el HX711.
 3. Espera que el tornillo y el agitador finalicen y la masa se estabilice. La pantalla y
    el registro muestran el resultado, error y corte real. Para ensayar otro vaso vacío,
-   retira el vaso virtual y colócalo de nuevo desde Control manual.
+   retira el vaso virtual y colócalo de nuevo desde cualquiera de las pestañas del banco.
 4. Usa **Detener** para detener solo dosificación o **DETENER TODO** para cancelar banda,
    bomba, dosificación y cualquier pago en espera. No se puede mover la banda ni iniciar
    pedidos de cliente durante ensayos de dosificación, ni iniciar dosificación cuando
