@@ -50,12 +50,12 @@ class ConexionSerial:
         self.estado = estado
         self.informar(estado, detalle)
 
-    def conectar(self, puerto: str) -> None:
+    def conectar(self, puerto: str, *, automatico: bool = False) -> None:
         if not puerto:
             return
         self._cerrar_puerto()
         self.puerto = puerto
-        self._conectar(reintento=False)
+        self._conectar(reintento=automatico)
 
     def _conectar(self, reintento: bool) -> None:
         try:
@@ -63,6 +63,7 @@ class ConexionSerial:
         except OSError as error:
             if reintento:
                 self._proximo_paso = monotonic() + REINTENTO_S
+                self._cambiar_estado(EstadoConexion.RECONECTANDO, self.puerto)
             else:
                 self._cambiar_estado(EstadoConexion.ERROR, str(error))
             return

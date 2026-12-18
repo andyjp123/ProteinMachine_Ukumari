@@ -50,6 +50,7 @@ class BandaDualApp:
         self.root.title(f"{COMPANY_NAME} - BEAR AND PROUD")
         self.root.geometry("800x480")
         self.root.configure(bg=BG_MAIN)
+        self.root.attributes("-fullscreen", True)
         self.root.bind("<Escape>", lambda e: self.root.attributes("-fullscreen", False))
 
         self.arduino_virtual = arduino_virtual
@@ -64,7 +65,7 @@ class BandaDualApp:
         self.agua = SistemaAgua(self.conexion.enviar)
         self.pwm_var = tk.IntVar(value=135)
         self.auto_return_var = tk.BooleanVar(value=True)
-        self.stripe_enabled_var = tk.BooleanVar(value=False)
+        self.stripe_enabled_var = tk.BooleanVar(value=not arduino_virtual)
         self.pending_speed_job = None
         self.current_view = "USER"
         self.logo_img = None
@@ -84,6 +85,7 @@ class BandaDualApp:
         self.refresh_ports()
         self.update_connection(EstadoConexion.DESCONECTADO, "")
         self.poll_job = self.root.after(50, self.poll_connection)
+        self.auto_connect_job = self.root.after(500, self.auto_connect)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def load_company_logo(self):
@@ -295,7 +297,7 @@ class BandaDualApp:
 
         self.step_labels = {}
         steps_def = [
-            ("STEP_5", "1. Base Líquida\nEst. 5 (Agua 6s)"),
+            ("STEP_5", f"1. Base Líquida\nEst. 5 (Agua {self.agua.DURACION_S}s)"),
             ("STEP_WORK", "2. Dosificación\nProteína Elegida"),
             ("STEP_1", "3. Entrega Final\nEstación 1"),
             ("STEP_RET", "4. Retorno\na Inicio (Est. 5)")
@@ -621,13 +623,22 @@ class BandaDualApp:
             self.port_box.set(ports[0] if ports else "")
 
     def toggle_connection(self):
+        if self.auto_connect_job is not None:
+            self.root.after_cancel(self.auto_connect_job)
+            self.auto_connect_job = None
         if self.conexion.estado in (
             EstadoConexion.CONECTADO, EstadoConexion.CONECTANDO,
             EstadoConexion.RECONECTANDO,
         ):
+            self.carro.detener()
             self.conexion.desconectar()
         else:
             self.conexion.conectar(self.port_box.get())
+
+    def auto_connect(self):
+        self.auto_connect_job = None
+        if not self.cerrando and self.conexion.estado is EstadoConexion.DESCONECTADO:
+            self.conexion.conectar(self.port_box.get(), automatico=True)
 
     def update_connection(self, estado, detalle):
         conectado = estado is EstadoConexion.CONECTADO
@@ -646,6 +657,9 @@ class BandaDualApp:
             text="● Sistema Conectado" if conectado else f"● {estado.value}",
             bg=PRIMARY if conectado else color,
         )
+        if conectado:
+            self.carro.fijar_velocidad(self.pwm_var.get())
+            self.carro.fijar_retorno(self.auto_return_var.get())
         if not conectado:
             if self.pago is not None:
                 self.pago.cancelar()
@@ -689,6 +703,7 @@ class BandaDualApp:
 
         bomba_encendida = self.agua.estado_bomba(line)
         if bomba_encendida:
+            self.pedido_en_curso = True
             self.user_pump_badge.config(text="[AGUA] SIRVIENDO AGUA...", bg=ACCENT_WATER, fg="white")
             self.user_status_lbl.config(text=f"SIRVIENDO BASE DE AGUA EN ESTACIÓN 5 ({self.agua.DURACION_S}s)...", fg=ACCENT_WATER)
             self.highlight_step("STEP_5")
@@ -696,21 +711,36 @@ class BandaDualApp:
 
         if bomba_encendida is False:
             self.user_pump_badge.config(text="[AGUA] BASE AGUA: LISTA", bg=NEON_SOFT, fg=PRIMARY_DARK)
+            if "prueba manual finalizada" in line:
+                self.pedido_en_curso = False
+                self.highlight_step(None)
+                self.user_status_lbl.config(text="PRUEBA DE AGUA FINALIZADA", fg=SUCCESS)
 
         if "Avanzando de 5" in line or "LLEGADO A ESTACION 4" in line or "LLEGADO A ESTACION 3" in line or "LLEGADO A ESTACION 2" in line:
+            self.pedido_en_curso = True
             self.highlight_step("STEP_WORK")
             self.user_status_lbl.config(text=line.upper(), fg=PRIMARY)
         elif "Continuando hacia Estacion 1" in line or "LLEGADO A ESTACION 1" in line:
             self.highlight_step("STEP_1")
             self.user_status_lbl.config(text=line.upper(), fg=PRIMARY)
         elif "Regresando a Estacion 5" in line or "Buscando inicio" in line or "Moviendo primero" in line:
+            self.pedido_en_curso = True
             self.highlight_step("STEP_RET")
             self.user_status_lbl.config(text=line.upper(), fg=PRIMARY)
-        elif "CICLO COMPLETADO" in line or "LISTO:" in line or "FINALIZADO" in line:
+        elif line.startswith("Manual:"):
+            self.pedido_en_curso = True
+            self.highlight_step(None)
+            self.user_status_lbl.config(text=line.upper(), fg=PRIMARY)
+        elif "CICLO COMPLETADO" in line or "FINALIZADO" in line:
             self.pedido_en_curso = False
             self.highlight_step(None)
             self.user_pump_badge.config(text="[AGUA] BASE AGUA: LISTA", bg=NEON_SOFT, fg=PRIMARY_DARK)
             self.user_status_lbl.config(text=f"BATIDO LISTO — {line.upper()}", fg=SUCCESS)
+        elif line.startswith("LISTO:"):
+            self.pedido_en_curso = False
+            self.highlight_step(None)
+            self.user_pump_badge.config(text="[AGUA] BASE AGUA: LISTA", bg=NEON_SOFT, fg=PRIMARY_DARK)
+            self.user_status_lbl.config(text="MÁQUINA LISTA" if "Sistema listo" in line else line.upper(), fg=SUCCESS)
         elif "ERROR:" in line:
             self.pedido_en_curso = False
             self.highlight_step(None)
@@ -736,6 +766,9 @@ class BandaDualApp:
             self.cerrar_ventana()
 
     def cerrar_ventana(self):
+        if self.auto_connect_job is not None:
+            self.root.after_cancel(self.auto_connect_job)
+            self.auto_connect_job = None
         self.root.after_cancel(self.poll_job)
         self.cancel_speed_job()
         self.root.destroy()

@@ -94,3 +94,18 @@ class ProtocoloSerialTest(unittest.TestCase):
         self.conexion.sondear()
         self.assertIs(self.conexion.estado, EstadoConexion.DESCONECTADO)
         self.abrir.assert_called_once()
+
+    def test_conexion_automatica_reintenta_si_el_puerto_no_esta_disponible(self):
+        self.abrir.side_effect = [OSError("Puerto ausente"), self.puerto]
+        self.conexion.conectar("PUERTO-FALSO", automatico=True)
+        self.assertIs(self.conexion.estado, EstadoConexion.RECONECTANDO)
+        self.reloj.return_value = 1
+        self.conexion.sondear()
+        self.abrir.assert_called_once()
+        self.reloj.return_value = 2
+        self.conexion.sondear()
+        self.assertIs(self.conexion.estado, EstadoConexion.CONECTANDO)
+        self.reloj.return_value = 4
+        self.conexion.sondear()
+        self.assertIs(self.conexion.estado, EstadoConexion.CONECTADO)
+        self.puerto.write.assert_called_once_with(b"INVERT\n")

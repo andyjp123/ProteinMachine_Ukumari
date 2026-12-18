@@ -2,7 +2,8 @@ from collections.abc import Callable
 
 
 class SistemaAgua:
-    DURACION_S = 6
+    DURACION_MS = 6400
+    DURACION_S = DURACION_MS / 1000
 
     def __init__(self, enviar: Callable[[str], bool]):
         self._enviar = enviar
