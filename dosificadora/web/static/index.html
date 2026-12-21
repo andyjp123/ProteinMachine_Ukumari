@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102421">
+  <title>UKUMARI · Estación de proteína</title>
+  <link rel="stylesheet" href="/static/estilo.css">
+  <script src="/static/qr.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand"><img src="/static/assets/bear.webp" alt=""><div><strong>UKUMARI</strong><small>BEAR AND PROUD</small></div></div>
+    <nav id="steps" aria-label="Progreso del pedido"></nav>
+    <div class="demo"><span class="dot"></span> DEMOSTRACIÓN</div>
+  </header>
+  <main id="screen" aria-live="polite"><div class="loading">Conectando con la máquina virtual…</div></main>
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <footer><span><span class="dot" id="connection"></span> <span id="connection-label">Máquina virtual</span></span><span>Sin cargos reales · Sin Arduino físico</span><button id="full" class="link" type="button" title="Pantalla completa">Pantalla completa <span>⛶</span></button></footer>
+</div>
+</body>
+</html>

@@ -1,5 +1,13 @@
 # ProteinMachine_Ukumari
 
+## Alternativas de interfaz
+
+- **Web (demostración local):** `python -m dosificadora --web --arduino-virtual`. Abre el navegador en `http://127.0.0.1:8765`. No necesita Arduino físico ni clave Stripe.
+- **Tkinter con Arduino virtual:** `python -m dosificadora --arduino-virtual`. Conserva el panel original y el modo administrador.
+- **Tkinter con Arduino físico:** `python -m dosificadora`. Comportamiento original.
+
+Consulta [LEEME_WEB.md](LEEME_WEB.md) para el flujo web, la configuración y el alcance de la simulación.
+
 Panel Tkinter de referencia de 800×480 y pantalla completa para la dosificadora UKUMARI (Escape sale de pantalla completa). Requiere Python 3.10 o posterior.
 
 ## Abrir el panel
