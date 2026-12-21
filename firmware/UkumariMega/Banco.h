@@ -1,0 +1,55 @@
+#pragma once
+#include "Dosificacion.h"
+
+enum ModoBanco : byte { B_IDLE,B_DC,B_DC_CICLO,B_PASOS,B_PATRON };
+class Banco {
+  ModoBanco modo=B_IDLE;
+  uint32_t inicio=0,duracion=0,pausa=0,intervalo=0,on=0,retardo=0;
+  byte canal=0,pwm=0,modoPatron=0;
+  int dirAg=1;
+ public:
+  bool ocupado()const{return modo!=B_IDLE;}
+  void stop(Dosificacion &d){d.outputsOff();modo=B_IDLE;}
+  bool dc(Dosificacion &d,byte c,int dir,byte p,uint32_t t,uint32_t pMs,bool ciclo){
+    if(ocupado()||c>2||d.ocupada()||!p||!t||t>60000UL||(dir!=1&&dir!=-1)||pMs<200||pMs>30000)return false;
+    canal=c;dirAg=dir;pwm=p;duracion=t;pausa=pMs;inicio=millis();modo=ciclo?B_DC_CICLO:B_DC;
+    d.agitadores[c].set(dir,p);return true;
+  }
+  bool pasos(Dosificacion &d,byte c,int dir,uint32_t n,uint16_t velocidad){
+    if(ocupado()||d.ocupada()||!n||n>1000000UL||!velocidad||velocidad>1000||n>120UL*velocidad)return false;
+    if(!d.eje.start(c,dir,n,velocidad))return false;
+    canal=c;inicio=millis();modo=B_PASOS;return true;
+  }
+  bool patron(Dosificacion &d,byte c,uint32_t n,uint16_t velocidad,int dir,byte p,int agDir,uint32_t activo,uint32_t ciclo,
+              uint32_t comienzo,byte tipo,uint32_t pausaMs){
+    if(ocupado()||d.ocupada()||c>2||!n||!velocidad||n>120UL*velocidad||velocidad>1000||!p||tipo>2||
+       (agDir!=1&&agDir!=-1)||activo<100||activo>60000||ciclo<activo||ciclo>120000||comienzo>120000||pausaMs<200||pausaMs>30000)return false;
+    if((tipo==1&&ciclo<activo+pausaMs)||(tipo==2&&ciclo<2UL*(activo+pausaMs)))return false;
+    if(!d.eje.start(c,dir,n,velocidad))return false;
+    canal=c;pwm=p;dirAg=agDir;on=activo;intervalo=ciclo;retardo=comienzo;modoPatron=tipo;pausa=pausaMs;
+    inicio=millis();modo=B_PATRON;return true;
+  }
+  void tick(Dosificacion &d){
+    if(!ocupado())return;
+    uint32_t t=millis()-inicio;
+    if(modo==B_DC||modo==B_DC_CICLO){
+      if(t<duracion)d.agitadores[canal].set(dirAg,pwm);
+      else if(modo==B_DC_CICLO&&t<duracion+pausa)d.agitadores[canal].stop();
+      else if(modo==B_DC_CICLO&&t<2UL*duracion+pausa)d.agitadores[canal].set(-dirAg,pwm);
+      else {stop(d);Serial.println(F("DOSIF DONE"));}
+      return;
+    }
+    if(t>125000UL){stop(d);Serial.println(F("ERROR: BANCO_TIMEOUT"));return;}
+    if(modo==B_PATRON){
+      int dir=0;
+      if(t>=retardo){
+        uint32_t local=t-retardo, f=local%intervalo;
+        if(modoPatron==1&&f<on)dir=(local/intervalo)%2?-dirAg:dirAg;
+        else if(modoPatron==2){if(f<on)dir=dirAg;else if(f>=on+pausa&&f<2UL*on+pausa)dir=-dirAg;}
+        else if(modoPatron==0&&f<on)dir=dirAg;
+      }
+      if(dir)d.agitadores[canal].set(dir,pwm);else d.agitadores[canal].stop();
+    }
+    d.eje.tick();if(!d.eje.activo){stop(d);Serial.print(F("DOSIF X_DONE "));Serial.println(d.eje.emitidos);}
+  }
+};

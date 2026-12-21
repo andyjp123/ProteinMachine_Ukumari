@@ -1,0 +1,161 @@
+/*
+  UKUMARI_MEGA_V1_GIW - Firmware conjunto de banco para Mega 2560.
+  Las dos aplicaciones Python originales y los dos sketches originales se conservan.
+  115200 baudios, comandos delimitados por LF. Ver PROTOCOLO.md.
+  IMPORTANTE: CONFIGURACION INICIAL BLOQUEADA. Verificar pinout real (D10 del
+  shield), polaridades y salidas sin potencia, y después habilitar Pines.h.
+  Ningún perfil de dosis se activa por defecto: calibrar cada ingrediente.
+*/
+#include "Ciclo.h"
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+
+Maquina m;
+char buffer[192];
+byte usado=0;bool desborde=false;
+byte canalAdmin=0;
+uint16_t pasosVuelta[3]={200,200,200}; // solo para traducir comandos/telemetría
+uint32_t ultimoContador=0;
+
+void err(const __FlashStringHelper *s){Serial.print(F("ERROR: "));Serial.println(s);}
+bool iguales(const char *a,const char *b){return a&&b&&!strcmp(a,b);}
+bool entero(const char *s,long &v,long lo,long hi){
+  if(!s||!*s)return false;
+  char *end;errno=0;v=strtol(s,&end,10);return !errno&&!*end&&v>=lo&&v<=hi;
+}
+bool decimal(const char *s,float &v,float lo,float hi){
+  if(!s||!*s)return false;
+  char *end;errno=0;v=(float)strtod(s,&end);return !errno&&!*end&&isfinite(v)&&v>=lo&&v<=hi;
+}
+bool direccion(const char *s,long &v){return entero(s,v,-1,1)&&v!=0;}
+bool canal(const char *s,byte &c){long est;if(!entero(s,est,2,4))return false;c=4-est;return true;}
+void contador(){
+  Serial.print(F("DOSIF XCOUNT "));Serial.print(millis());Serial.print(' ');
+  Serial.print(m.dosis.eje.emitidos);Serial.print(' ');Serial.print(pasosVuelta[m.dosis.eje.canal>=0?m.dosis.eje.canal:canalAdmin]);Serial.print(' ');Serial.println(m.dosis.eje.objetivo);
+}
+void estado(){
+  Serial.print(F("STATE UKUMARI_MEGA_V1_GIW "));
+  Serial.print((int)m.etapa);Serial.print(' ');Serial.print(m.armado?1:0);Serial.print(' ');
+  Serial.print(m.banco.ocupado()?1:0);Serial.print(' ');Serial.print(m.dosis.ocupada()?1:0);Serial.print(' ');
+  Serial.println(m.peso.tarado()?1:0);
+  for(byte c=0;c<3;c++){
+    Serial.print(F("PROFILE "));Serial.print(4-c);Serial.print(' ');Serial.print((int)m.dosis.perfiles[c].modo);Serial.print(' ');Serial.println(m.dosis.perfiles[c].objetivo,2);
+  }
+}
+void configurar(char **a,byte n){
+  // DOSIF CONF estacion GIW target cutoff max_feed tail speed dir pwm previos on pausa tolerancia
+  // DOSIF CONF estacion TURNS target pasos speed dir pwm previos on pausa tolerancia
+  if(!m.libre()||n<3){err(F("CONF_OCUPADO_O_FORMATO"));return;}
+  byte c;Perfil p;long limit,tail=0,speed,dir,pwm,pre,on,pause;
+  if(!canal(a[1],c)){err(F("ESTACION_INVALIDA"));return;}
+  bool giw=iguales(a[2],"GIW"),turns=iguales(a[2],"TURNS");
+  if(giw&&n==14){
+    if(!decimal(a[3],p.objetivo,0.1f,500)||!decimal(a[4],p.corte,0.01f,500)||
+       !entero(a[5],limit,1,1000000)||!entero(a[6],tail,0,1000000)||!entero(a[7],speed,1,1000)||
+       !direccion(a[8],dir)||!entero(a[9],pwm,1,255)||!entero(a[10],pre,0,10)||
+       !entero(a[11],on,100,60000)||!entero(a[12],pause,200,30000)||!decimal(a[13],p.tolerancia,0.01f,500)){
+      err(F("CONF_RANGO"));return;}
+  }else if(turns&&n==12){
+    if(!decimal(a[3],p.objetivo,0.1f,500)||!entero(a[4],limit,1,1000000)||
+       !entero(a[5],speed,1,1000)||!direccion(a[6],dir)||!entero(a[7],pwm,1,255)||
+       !entero(a[8],pre,0,10)||!entero(a[9],on,100,60000)||!entero(a[10],pause,200,30000)||
+       !decimal(a[11],p.tolerancia,0.01f,500)){err(F("CONF_RANGO"));return;}
+  }else{err(F("CONF_FORMATO"));return;}
+  p.modo=giw?GIW:VUELTAS;p.limite=limit;p.cola=tail;p.velocidad=speed;p.direccion=dir;
+  p.pwm=pwm;p.previos=pre;p.on=on;p.pausa=pause;
+  if(!m.dosis.configurar(c,p)){err(F("CONF_INVALIDA"));return;}
+  Serial.print(F("DOSIF PROFILE OK "));Serial.println(4-c);
+}
+void dosif(char **a,byte n){
+  if(n<1){err(F("DOSIF_FORMATO"));return;}
+  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("DOSIF READY UKUMARI_MEGA_V1_GIW"));Serial.println(F("DOSIF CAP MULTI GIW TURNS"));estado();return;}
+  if(iguales(a[0],"STATUS")&&n==1){estado();contador();return;}
+  if(iguales(a[0],"PING")&&n==1){m.heartbeat();Serial.println(F("DOSIF PONG"));return;}
+  if(iguales(a[0],"STOP")&&n==1){m.stop();return;} // paro global deliberadamente
+  if(iguales(a[0],"SELECT")&&n==2&&m.libre()&&canal(a[1],canalAdmin)){Serial.print(F("DOSIF CHANNEL "));Serial.println(4-canalAdmin);return;}
+  if(iguales(a[0],"CONF")){configurar(a,n);return;}
+  if(iguales(a[0],"RAW")&&n==1){
+    if(!m.peso.rawValida()){err(F("HX_RAW_NO_DISPONIBLE"));return;}
+    Serial.print(F("DOSIF RAW "));Serial.println(m.peso.rawActual());return;
+  }
+  if(iguales(a[0],"CAL")&&n==2&&m.libre()){
+    float f;if(!decimal(a[1],f,-1000000,1000000)||!m.peso.calibrar(f)){err(F("CAL_RANGO"));return;}
+    Serial.print(F("DOSIF CAL "));Serial.println(f,6);return;
+  }
+  if(iguales(a[0],"TARE")&&n==2&&iguales(a[1],"EMPTY")&&m.libre()){
+    // Operador confirma plataforma vacía; bloquear si una tara anterior detecta vaso.
+    if(m.presente()||!m.peso.tare()){err(F("TARE_RECHAZADA"));return;}
+    Serial.println(F("DOSIF TARE START"));return;
+  }
+  if(iguales(a[0],"DOSE")&&n==2){
+    byte c;if(!canal(a[1],c)||!m.manualDosis(c)){err(F("DOSE_NO_LISTO"));return;}return;
+  }
+  if(iguales(a[0],"XZERO")&&n==1&&m.libre()){m.dosis.eje.emitidos=m.dosis.eje.objetivo=0;contador();return;}
+  if(iguales(a[0],"DCSTOP")||iguales(a[0],"XSTOP")){if(n==1){m.stop();return;}}
+  if(!m.listo()){err(F("DOSIF_NO_LISTO"));return;}
+  // Pruebas manuales acotadas. Mantener puertas cerradas y PING.
+  if((iguales(a[0],"RUN")||iguales(a[0],"CYCLE"))&&n==5){
+    long pwm,dir,dur,pause;
+    if(entero(a[1],pwm,1,255)&&direccion(a[2],dir)&&entero(a[3],dur,100,60000)&&entero(a[4],pause,200,30000)&&
+       m.banco.dc(m.dosis,canalAdmin,dir,pwm,dur,pause,iguales(a[0],"CYCLE"))){Serial.println(F("DOSIF BUSY"));return;}
+  }else if(iguales(a[0],"XRUN")&&n==6){
+    long modo,dir,nPasos,speed,spr;
+    // modo 1 limitado a 120 s; no movimiento indefinido.
+    if(entero(a[1],modo,0,1)&&direccion(a[2],dir)&&entero(a[3],nPasos,1,1000000)&&
+       entero(a[4],speed,1,1000)&&entero(a[5],spr,1,10000)){
+      if(modo==1)nPasos=120L*speed;
+      if(m.banco.pasos(m.dosis,canalAdmin,dir,nPasos,speed)){pasosVuelta[canalAdmin]=spr;Serial.println(F("DOSIF X_BUSY"));return;}
+    }
+  }else if(iguales(a[0],"PAT")&&n==13){
+    long v[12];for(byte i=0;i<12;i++)if(!entero(a[i+1],v[i],-1,1000000)){err(F("PAT_RANGO"));return;}
+    // Conserva los 12 argumentos del patrón anterior; si agitador deshabilitado, solo tornillo.
+    if(v[0]>0&&v[1]>=1&&v[1]<=1000&&(v[2]==1||v[2]==-1)&&v[3]>=0&&v[3]<=255&&
+       (v[4]==1||v[4]==-1)&&v[5]>=100&&v[6]>=v[5]&&v[7]>=0&&(v[8]==0||v[8]==1)&&v[9]>=0&&v[9]<=2&&v[10]>=200&&v[10]<=30000&&v[11]>=1&&v[11]<=10000){
+      bool ok=v[8]?m.banco.patron(m.dosis,canalAdmin,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[9],v[10]):
+          m.banco.pasos(m.dosis,canalAdmin,v[2],v[0],v[1]);
+      if(ok){pasosVuelta[canalAdmin]=v[11];Serial.print(F("DOSIF P_START "));Serial.println(millis());return;}
+    }
+  }
+  // No se acepta GDOSE/FEEDOFF del controlador anterior: el corte se ejecuta aquí.
+  err(F("DOSIF_CMD_O_RANGO"));
+}
+void comando(char *line){
+  char *a[16];byte n=0;char *t=strtok(line," ");
+  while(t&&n<16){a[n++]=t;t=strtok(NULL," ");}
+  if(t||!n){err(F("FORMATO"));return;}
+  if(iguales(a[0],"STOP")&&n==1){m.stop();return;}
+  if(iguales(a[0],"PING")&&n==1){m.heartbeat();Serial.println(F("PONG"));return;}
+  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("READY UKUMARI_MEGA_V1_GIW"));estado();return;}
+  if(iguales(a[0],"STATUS")&&n==1){estado();return;}
+  if(iguales(a[0],"ARM")&&n==1){if(m.arm())Serial.println(F("ARM OK"));else err(F("ARM BLOQUEADO: comprobar PINES, puertas y estado"));return;}
+  if(iguales(a[0],"DOSIF")){dosif(a+1,n-1);return;}
+  if(iguales(a[0],"RETURN_ON")&&n==1&&m.libre()){m.retAuto=true;Serial.println(F("Retorno automatico a Estacion 5: ACTIVADO"));return;}
+  if(iguales(a[0],"RETURN_OFF")&&n==1&&m.libre()){m.retAuto=false;Serial.println(F("Retorno automatico a Estacion 5: DESACTIVADO"));return;}
+  if(iguales(a[0],"INVERT")&&n==1&&m.libre()){m.carro.invertir=!m.carro.invertir;Serial.println(F("Sentido de motor invertido"));return;}
+  if(iguales(a[0],"SPEED")&&n==2&&m.libre()){
+    long p;if(entero(a[1],p,1,255)){m.carro.pwmObjetivo=p;Serial.print(F("PWM objetivo: "));Serial.println(p);return;}
+  }
+  if(iguales(a[0],"CUP")&&n==3&&m.libre()){
+    float lleno,vacio;if(decimal(a[1],lleno,1,2000)&&decimal(a[2],vacio,0.1f,500)&&vacio<lleno){m.umbralVaso=lleno;m.umbralVacio=vacio;Serial.println(F("CUP OK"));return;}
+  }
+  bool ok=false;
+  if(iguales(a[0],"RUN")&&(n==2||(n==3&&iguales(a[2],"MILK")))){
+    long est;if(entero(a[1],est,3,4))ok=m.iniciarPedido(est,n==3);
+  }else if(iguales(a[0],"HOME")&&n==1)ok=m.home();
+  else if(iguales(a[0],"FORWARD")&&n==1)ok=m.manualCarro(1,-1);
+  else if(iguales(a[0],"REVERSE")&&n==1)ok=m.manualCarro(5,1);
+  else if(iguales(a[0],"PUMP")&&n==1)ok=m.manualAgua();
+  if(!ok)err(F("COMANDO_O_SISTEMA_NO_LISTO"));
+}
+void setup(){Serial.begin(115200);m.begin();}
+void loop(){
+  // Límite por iteración para evitar que la recepción serial monopolice el control.
+  for(byte i=0;i<32&&Serial.available();i++){
+    char ch=Serial.read();if(ch=='\r')continue;
+    if(ch=='\n'){buffer[usado]='\0';if(!desborde)comando(buffer);else err(F("LINE_TOO_LONG"));usado=0;desborde=false;}
+    else if(usado<sizeof(buffer)-1)buffer[usado++]=ch;else desborde=true;
+  }
+  m.tick();
+  if(m.dosis.eje.activo&&(uint32_t)(millis()-ultimoContador)>=200){ultimoContador=millis();contador();}
+}

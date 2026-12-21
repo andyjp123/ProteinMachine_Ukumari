@@ -1,0 +1,137 @@
+#include <cassert>
+#include <iostream>
+#include <cstring>
+#include <set>
+#include "Arduino.h"
+uint32_t msNow=0,usNow=0,pulseCounts[70]={};
+int pins[70]={},pwmPins[70]={},pinModeValues[70]={};
+long hxRaw=0;bool hxReady=true;
+SerialMock Serial;
+#include "../../firmware/UkumariMega/UkumariMega.ino"
+
+void tick(unsigned ms=1){msNow+=ms;usNow+=ms*1000;loop();}
+void cmd(const char *s){Serial.send(s);while(Serial.available())tick();}
+void advance(uint32_t ms,bool ping=true){
+  uint32_t end=msNow+ms;
+  while(msNow<end){if(ping&&msNow%500==0)m.heartbeat();tick();}
+}
+void station(byte est){
+  for(byte i=0;i<5;i++)pins[Pines::IR[i]]=HIGH;
+  if(est)pins[Pines::IR[est-1]]=LOW;
+  advance(20);
+}
+void expectOff(){
+  assert(pins[Pines::BOMBA]==LOW);
+  assert(pwmPins[Pines::CARRO_PWM]==0);
+  assert(pins[Pines::ENABLE]==HIGH);
+  for(byte i=0;i<3;i++){assert(pwmPins[Pines::AG_PWM[i]]==0);assert(pins[Pines::STEP[i]]==LOW);}
+}
+void prep(){
+  m.stop();pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
+  hxReady=true;hxRaw=0;station(5);
+  cmd("DOSIF CAL 100");cmd("DOSIF TARE EMPTY");advance(2300);
+  assert(m.peso.tarado());assert(m.peso.estable());
+  hxRaw=11000;advance(1200);assert(m.presente());assert(m.peso.estable());
+  cmd("ARM");assert(m.armado);cmd("PING");
+}
+void config(){
+  cmd("DOSIF CONF 4 GIW 25 20 100 15 10 1 100 0 500 500 1");
+  cmd("DOSIF CONF 3 TURNS 25 25 10 1 100 0 500 500 1");
+  cmd("DOSIF CONF 2 TURNS 25 25 10 1 100 0 500 500 1");
+  assert(m.dosis.calibrada(0)&&m.dosis.calibrada(1)&&m.dosis.calibrada(2));
+}
+void travel(byte target){assert(m.carro.estado==C_MOVIENDO);station(0);advance(200);station(target);}
+void finishDosis(byte c,long baseline){
+  advance(1200);assert(m.dosis.fase==D_FEED||m.dosis.fase==D_TAIL);
+  uint32_t end=msNow+20000;
+  uint32_t prev=m.dosis.eje.emitidos;
+  while(m.etapa==DOSIS&&msNow<end){
+    if(msNow%500==0)m.heartbeat();
+    if(m.dosis.eje.canal==c && m.dosis.eje.emitidos>=prev)
+       hxRaw=baseline+100L*m.dosis.eje.emitidos; // 1g por paso (solo planta de test)
+    tick();
+  }
+  if(m.etapa==FALLO)std::cerr<<Serial.log<<"\n";
+  assert(m.etapa!=FALLO);
+  assert(m.etapa==MOV_POLVO||m.etapa==MOV_ENTREGA);
+  assert(hxRaw>=baseline+2400&&hxRaw<=baseline+2600);
+}
+int main(){
+  std::set<int> pinset;
+  auto add=[&](byte pin){assert(pinset.insert(pin).second);};
+  auto pwmPin=[](byte pin){return (pin>=2&&pin<=13)||(pin>=44&&pin<=46);};
+  for(byte i=0;i<3;i++){add(Pines::STEP[i]);add(Pines::DIR[i]);add(Pines::AG_PWM[i]);assert(pwmPin(Pines::AG_PWM[i]));add(Pines::AG_IN1[i]);add(Pines::AG_IN2[i]);}
+  for(byte i=0;i<5;i++)add(Pines::IR[i]);
+  add(Pines::ENABLE);add(Pines::BOMBA);assert(Pines::BOMBA==9);
+  add(Pines::CARRO_PWM);assert(pwmPin(Pines::CARRO_PWM));add(Pines::CARRO_IN1);add(Pines::CARRO_IN2);
+  add(Pines::HX_DT);add(Pines::HX_SCK);add(Pines::PUERTA_CARGA);add(Pines::PUERTA_ENTREGA);add(Pines::RESERVA_VASO);
+  std::cout<<"OK pines unicos; ENABLE compartido intencionalmente\n";
+  for(int &p:pins)p=HIGH;
+  pins[Pines::IR[4]]=LOW;pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
+  setup();expectOff();assert(!m.armado);
+  if(!Pines::VERIFICADO){
+    cmd("ARM");cmd("FORWARD");cmd("DOSIF SELECT 4");cmd("DOSIF XRUN 0 1 5 10 200");
+    expectOff();assert(!m.armado);std::cout<<"OK pinout bloqueado por defecto\n";return 0;
+  }
+  prep();
+  // No hay perfil, no puede bombear ni iniciar pedido.
+  cmd("RUN 4");assert(m.etapa==IDLE);expectOff();
+  config();cmd("RETURN_ON");
+  cmd("RUN 4 MILK");assert(m.etapa==AGUA);assert(pins[Pines::BOMBA]==HIGH);
+  hxRaw=36000;advance(6400);assert(m.etapa==MOV_POLVO);assert(pins[Pines::BOMBA]==LOW);
+  travel(4);assert(m.etapa==DOSIS);finishDosis(0,36000);
+  assert(m.etapa==MOV_POLVO&&m.actual==2);
+  long baseLeche=hxRaw;
+  travel(2);finishDosis(2,baseLeche);assert(m.etapa==MOV_ENTREGA);
+  travel(1);assert(m.etapa==RECOGER);expectOff();
+  // No retorno con vaso, ni con puerta abierta, ni antes de abrir la puerta entrega.
+  advance(500);assert(m.etapa==RECOGER);
+  pins[Pines::PUERTA_ENTREGA]=HIGH;hxRaw=0;advance(1300);assert(m.etapa==RECOGER);
+  pins[Pines::PUERTA_ENTREGA]=LOW;advance(20);assert(m.etapa==RETORNO);
+  travel(5);assert(m.etapa==IDLE);expectOff();
+  assert(pulseCounts[Pines::STEP[0]]>0&&pulseCounts[Pines::STEP[2]]>0);
+  assert(pulseCounts[Pines::STEP[1]]==0);std::cout<<"OK chocolate + leche, referencia independiente, recoleccion y retorno\n";
+
+  // Vainilla por vueltas, sin leche.
+  prep();cmd("RETURN_OFF");cmd("RUN 3");assert(m.etapa==AGUA);
+  hxRaw=36000;advance(6400);travel(3);finishDosis(1,36000);assert(m.etapa==MOV_ENTREGA);
+  travel(1);assert(m.etapa==RECOGER);expectOff();assert(pulseCounts[Pines::STEP[1]]>0);
+  std::cout<<"OK vainilla por vueltas sin leche\n";
+
+  // Interbloqueo de puerta durante bombeo.
+  prep();cmd("RUN 4");assert(m.etapa==AGUA);
+  pins[Pines::PUERTA_CARGA]=HIGH;tick();assert(m.etapa==FALLO);expectOff();
+  cmd("RUN 4");assert(m.etapa==FALLO);expectOff();
+  std::cout<<"OK puerta abierta y no rearme automatico\n";
+
+  // Watchdog y paro global en banco.
+  prep();cmd("DOSIF SELECT 3");cmd("DOSIF XRUN 0 1 100 10 200");assert(m.banco.ocupado());
+  advance(3100,false);assert(m.etapa==FALLO);expectOff();
+  prep();cmd("DOSIF SELECT 2");cmd("DOSIF RUN 150 1 5000 500");assert(m.banco.ocupado());
+  cmd("RUN 4");assert(m.etapa==IDLE);assert(pins[Pines::BOMBA]==LOW);
+  cmd("STOP");expectOff();assert(!m.armado);
+  std::cout<<"OK watchdog, exclusividad y STOP global\n";
+
+  // HX711 desconectado y vaso retirado durante pedido.
+  prep();cmd("RUN 4");hxReady=false;advance(450);assert(m.etapa==FALLO);expectOff();
+  prep();cmd("RUN 4");hxRaw=0;advance(200);assert(m.etapa==FALLO);expectOff();
+  std::cout<<"OK perdida de HX711 y vaso\n";
+
+  // Perfil inválido no sobrescribe el perfil bueno; alimentación sin flujo no entrega.
+  prep();cmd("DOSIF CONF 4 GIW 25 30 10 0 10 1 100 0 500 500 1");
+  assert(m.dosis.perfiles[0].corte==20);
+  cmd("DOSIF CONF 4 GIW 25 20 10 0 10 1 100 0 500 500 1");
+  cmd("RUN 4");hxRaw=36000;advance(6400);travel(4);advance(4000);
+  assert(m.etapa==FALLO);expectOff();
+  std::cout<<"OK limite de alimentacion sin flujo y perfil invalido\n";
+
+  // Modo vueltas valida masa final y detiene si el resultado es insuficiente.
+  prep();cmd("RUN 3");hxRaw=36000;advance(6400);travel(3);advance(9000);
+  assert(m.etapa==FALLO);expectOff();
+  std::cout<<"OK vueltas sin masa objetivo no entregan\n";
+
+  // Sensor IR no alcanzado: límite 15 s de movimiento.
+  prep();cmd("FORWARD");station(0);advance(15500);assert(m.etapa==FALLO);expectOff();
+  std::cout<<"OK timeout de movimiento\n";
+  return 0;
+}

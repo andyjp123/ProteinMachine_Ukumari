@@ -32,6 +32,14 @@ El puerto **Arduino virtual** se conecta automáticamente. Puedes realizar pedid
 
 ## Firmware Arduino
 
+### Firmware integrado Mega 2560 (banco de puesta en marcha)
+
+Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores, bomba D9 activa HIGH, carro, HX711 único en el carro, cinco IR y dos puertas. Chocolate/vainilla/leche tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. La verificación del pinout y ARM son obligatorios; por defecto las salidas están bloqueadas. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
+
+La terminal de puesta en marcha es `python -m dosificadora.mega_terminal COM5 --telemetria` (ajustar puerto). El nuevo firmware **no está conectado aún a Tkinter ni a web**; las interfaces y los dos firmwares originales se conservan.
+
+### Firmware original de transporte (respaldo)
+
 Abre [`firmware/arduino_control/arduino_control.ino`](firmware/arduino_control/arduino_control.ino) en Arduino IDE, selecciona la placa y el puerto de la banda y carga el sketch. Es el código de control de banda y bomba aportado por el equipo, adaptado al protocolo modular.
 
 | Elemento | Pin Arduino |
@@ -138,7 +146,7 @@ Los perfiles, parámetros de balanza y patrones editados se guardan en
 `~/.ukumari/dosificacion/`. Opcionalmente `UKUMARI_DATOS_DOSIFICACION` indica otra carpeta.
 No se requieren variables de entorno para el funcionamiento predeterminado ni nuevas librerías.
 
-### Contrato serial y firmware pendiente
+### Contrato serial del simulador y versión anterior de banco
 
 El simulador expone los comandos y respuestas del banco original en un canal lógico
 encapsulado: `DOSIF <comando>` / `DOSIF <respuesta>`. Esto evita confundir `RUN 4` (pedido)
@@ -155,8 +163,8 @@ con `DOSIF RUN 255 1 5000 500` (agitador). El `STOP` sin prefijo es paro global;
 | `DOSIF GDOSE …`, `DOSIF FEEDOFF …` | Dosis por masa y corte de alimentación. |
 
 Se conservan los mensajes `MASS`, `XCOUNT`, `D_START`, `D_SCREW_START`,
-`D_FEED_OFF`, `X_DONE`, `P_START`, etc. El prefijo solo corresponde al contrato
-del futuro firmware conjunto y se implementa actualmente en el emulador.
+`D_FEED_OFF`, `X_DONE`, `P_START`, etc. El prefijo se implementa en el emulador; el firmware integrado utiliza un protocolo
+versionado con nuevos perfiles por canal y no debe confundirse con el banco antiguo.
 
 El código original del banco se almacena sin unificar en
 [`firmware/BancoPruebas/BancoPruebas.ino`](firmware/BancoPruebas/BancoPruebas.ino).
@@ -165,9 +173,9 @@ HX711 DT D12 y SCK D13; tornillo STEP D2, DIR D5, ENABLE D8; agitador EN D10,
 IN1 D11, IN2 D9. El código de banda utiliza varios de estos mismos pines.
 No cargar ambos sketches sobre el Mega con actuadores conectados ni unirlos sin revisar
 el pinout, la separación de los comandos y las condiciones de seguridad.
-El modo físico conserva únicamente el control de banda y bomba; los comandos de
-dosificación quedan bloqueados hasta unificar y validar el firmware Mega. Los pedidos
-de cliente, pagos y tiempos de la banda no cambian en esta etapa.
+El modo físico Tkinter conserva el control de banda y bomba con el firmware original;
+la nueva versión Mega se prueba por separado mediante la terminal de banco hasta adaptar
+las interfaces y validar el hardware. Los pedidos de cliente y pagos existentes no cambian.
 
 ## Cobro QR con Stripe
 

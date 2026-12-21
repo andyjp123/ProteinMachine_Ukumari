@@ -1,0 +1,67 @@
+#pragma once
+#include "Pines.h"
+
+inline void salida(byte pin, byte inicial) {
+  digitalWrite(pin,inicial);
+  pinMode(pin,OUTPUT);
+}
+
+class MotorDC {
+  byte en,in1,in2;
+  int ultimoSentido=0;
+  uint32_t apagadoDesde=0;
+ public:
+  int pwmActual=0, sentido=0;
+  MotorDC(byte e, byte a, byte b):en(e),in1(a),in2(b){}
+  void begin(){salida(en,LOW);salida(in1,LOW);salida(in2,LOW);stop();}
+  void stop(){
+    if(sentido!=0){ultimoSentido=sentido;apagadoDesde=millis();}
+    analogWrite(en,0);digitalWrite(in1,LOW);digitalWrite(in2,LOW);pwmActual=sentido=0;
+  }
+  void set(int dir,int pwm) {
+    if(dir==0||pwm<=0){stop();return;}
+    if(dir!=sentido){
+      if(sentido!=0)stop();
+      // Asegura un intervalo sin energía en inversión aunque se haya omitido
+      // una fase de pausa por demora del loop.
+      if(ultimoSentido!=0&&dir!=ultimoSentido&&(uint32_t)(millis()-apagadoDesde)<200)return;
+      analogWrite(en,0);digitalWrite(in1,LOW);digitalWrite(in2,LOW);
+      digitalWrite(in1,dir>0?HIGH:LOW);digitalWrite(in2,dir>0?LOW:HIGH);
+      sentido=dir;
+    }
+    pwmActual=constrain(pwm,0,255); analogWrite(en,pwmActual);
+  }
+};
+
+// Solo un eje puede emitir STEP a la vez. ENABLE del shield es común.
+class Tornillos {
+ public:
+  int8_t canal=-1;
+  bool activo=false;
+  uint32_t emitidos=0, objetivo=0, periodo=0, ultimo=0;
+  void begin(){
+    salida(Pines::ENABLE,HIGH);
+    for(byte i=0;i<3;i++){salida(Pines::STEP[i],LOW);salida(Pines::DIR[i],LOW);}
+  }
+  bool start(byte c,int dir,uint32_t pasos,uint16_t velocidad) {
+    if(activo||c>2||!pasos||!velocidad||velocidad>1000||(dir!=1&&dir!=-1))return false;
+    canal=c;emitidos=0;objetivo=pasos;periodo=1000000UL/velocidad;
+    digitalWrite(Pines::DIR[c],dir>0?HIGH:LOW);
+    digitalWrite(Pines::STEP[c],LOW);
+    digitalWrite(Pines::ENABLE,LOW);
+    ultimo=micros();activo=true;return true;
+  }
+  void stop(){
+    for(byte i=0;i<3;i++)digitalWrite(Pines::STEP[i],LOW);
+    digitalWrite(Pines::ENABLE,HIGH);activo=false;
+  }
+  void limitar(uint32_t hasta){if(activo&&hasta<objetivo){objetivo=hasta;if(emitidos>=objetivo)stop();}}
+  void tick(){
+    if(!activo)return;
+    uint32_t now=micros();
+    if((uint32_t)(now-ultimo)<periodo)return;
+    // No acumular ráfagas de pasos después de una demora.
+    ultimo=now;digitalWrite(Pines::STEP[canal],HIGH);delayMicroseconds(3);digitalWrite(Pines::STEP[canal],LOW);
+    if(++emitidos>=objetivo)stop();
+  }
+};
