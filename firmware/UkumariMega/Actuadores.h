@@ -89,6 +89,7 @@ class Tornillos {
  public:
   int8_t canal=-1;
   bool activo=false;
+  int sentido=0;
   uint32_t emitidos=0, objetivo=0, periodo=0, ultimo=0;
   void begin(){
     salida(Pines::ENABLE,HIGH);
@@ -96,7 +97,7 @@ class Tornillos {
   }
   bool start(byte c,int dir,uint32_t pasos,uint16_t velocidad) {
     if(activo||c>2||!pasos||!velocidad||velocidad>1000||(dir!=1&&dir!=-1))return false;
-    canal=c;emitidos=0;objetivo=pasos;periodo=1000000UL/velocidad;
+    canal=c;sentido=dir;emitidos=0;objetivo=pasos;periodo=1000000UL/velocidad;
     digitalWrite(Pines::DIR[c],dir>0?HIGH:LOW);
     digitalWrite(Pines::STEP[c],LOW);
     digitalWrite(Pines::ENABLE,LOW);

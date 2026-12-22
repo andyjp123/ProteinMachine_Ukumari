@@ -6,6 +6,18 @@
 - **Tkinter con Arduino virtual:** `python -m dosificadora --arduino-virtual`. Conserva el panel original y el modo administrador.
 - **Tkinter con Arduino físico:** `python -m dosificadora`. Comportamiento original.
 
+### Administrador web del Mega
+
+En la demo, pulsa **Administrador** o abre `http://127.0.0.1:8765/admin`. PIN demo: `123`. Lecturas y pruebas simuladas; no se interrumpe un pedido en curso.
+
+Para el banco real, carga `firmware/UkumariMega/UkumariMega.ino` actualizado en el Mega, cierra el monitor serie y otras interfaces y ejecuta:
+
+```cmd
+python -m dosificadora --web --mega-admin COM5
+```
+
+En Linux usa el puerto asignado, por ejemplo `/dev/ttyACM0`. El programa solicita un PIN de operador nuevo (o lee `UKUMARI_ADMIN_PIN`). Solo acepta conexiones HTTP locales, sin pedidos reales ni Stripe. El panel muestra IR, puertas, vaso por peso, ADC HX711, gramos, PWM, dirección lógica, relé de bomba y pulsos del tornillo. Las vueltas son estimadas a partir de pulsos y pasos/vuelta; no hay encoders ni caudalímetro. La calibración y la tara requieren el carro vacío y desarmado. El firmware bloquea ARM mientras el pinout no se haya verificado o las puertas estén abiertas; no se modifica esa protección. STOP desarma todas las salidas; el cierre de sesión o pérdida de sondeo hace que el servidor solicite STOP y deje de emitir PING. No equivale a un paro de emergencia físico.
+
 Consulta [LEEME_WEB.md](LEEME_WEB.md) para el flujo web, la configuración y el alcance de la simulación.
 
 Panel Tkinter de referencia de 800×480 y pantalla completa para la dosificadora UKUMARI (Escape sale de pantalla completa). Requiere Python 3.10 o posterior.
@@ -36,7 +48,7 @@ El puerto **Arduino virtual** se conecta automáticamente. Puedes realizar pedid
 
 Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores con PWM D44 compartido, bomba D33 activa HIGH, carro con PWM D45, HX711 único en el carro, cinco IR y dos puertas previstas con protección activa (todavía no cableadas). Chocolate/vainilla/leche tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. La verificación del pinout y ARM son obligatorios; por defecto las salidas están bloqueadas. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
 
-La terminal de puesta en marcha es `python -m dosificadora.mega_terminal COM5 --telemetria` (ajustar puerto). El nuevo firmware **no está conectado aún a Tkinter ni a web**; las interfaces y los dos firmwares originales se conservan.
+La terminal de puesta en marcha es `python -m dosificadora.mega_terminal COM5 --telemetria` (ajustar puerto). El nuevo firmware se conecta al **administrador web local** (ver abajo). La interfaz cliente web y Tkinter siguen con su integración anterior; los firmwares originales se conservan.
 
 ### Firmware original de transporte (respaldo)
 

@@ -1,6 +1,6 @@
 # UKUMARI · Prototipo de interfaz web (v0.1)
 
-La interfaz web se incorpora como alternativa al panel Tkinter del repositorio. Se ejecuta **localmente**, no requiere Arduino conectado y no realiza pagos reales. El panel de administrador y los firmwares originales se mantienen sin cambios funcionales.
+La interfaz web se incorpora como alternativa al panel Tkinter del repositorio. Se ejecuta **localmente**, no requiere Arduino conectado y no realiza pagos reales. El panel Tkinter y los dos firmwares originales se mantienen. También existe un administrador web dedicado al nuevo firmware integrado del Mega.
 
 ## Ejecutar en Windows
 
@@ -44,9 +44,21 @@ python -m dosificadora --web --arduino-virtual --host 0.0.0.0 --sin-navegador
 ipconfig
 ```
 
-Identifica la dirección IPv4 de tu adaptador Wi-Fi (p. ej. 192.168.1.20). En el navegador **del equipo donde se ejecuta UKUMARI**, abre `http://<IPv4-del-equipo>:8765` en lugar de localhost. Así, el QR incluirá una dirección que el móvil puede alcanzar. Si tu firewall bloquea el acceso, permite el puerto solo en la red privada de laboratorio. No publiques ni expongas este servidor a internet: el prototipo no incluye autenticación ni aislamiento entre múltiples clientes.
+Identifica la dirección IPv4 de tu adaptador Wi-Fi (p. ej. 192.168.1.20). En el navegador **del equipo donde se ejecuta UKUMARI**, abre `http://<IPv4-del-equipo>:8765` en lugar de localhost. Así, el QR incluirá una dirección que el móvil puede alcanzar. Si tu firewall bloquea el acceso, permite el puerto solo en la red privada de laboratorio. No publiques ni expongas este servidor a internet: la demo cliente no incluye aislamiento entre múltiples clientes. El administrador tiene PIN, pero el modo real no se expone a la red.
 
 Por defecto el servidor escucha solamente en `127.0.0.1`. Puedes cambiar el puerto con `--port 8766`.
+
+## Administrador web
+
+En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: `123` (puede cambiarse mediante `UKUMARI_ADMIN_PIN`). No necesitas Stripe. Al entrar, el cliente queda temporalmente en mantenimiento. Solo se admite una sesión y no se puede entrar durante un pedido.
+
+- Los cinco IR muestran estación y nivel lógico; también se visualizan puertas, presencia derivada del peso y estado del HX711.
+- El pesaje incluye ADC bruto, masa instantánea, promedio y gráfico de 30 segundos. Se puede introducir el factor calibrado y tarar la plataforma vacía.
+- El transporte y los agitadores muestran PWM y sentido lógico; la bomba muestra el estado comandado del relé; el último tornillo muestra pulsos, objetivo, vueltas estimadas y frecuencia configurada. No se mide físicamente el giro, las rpm reales o el caudal.
+- ARM explícito, movimiento hacia estaciones 1/5, PWM de transporte, bomba durante el tiempo del firmware, prueba de agitador (máx. 10 s), prueba de eje X/Y/Z (máx. 30 s según frecuencia) y STOP global. En la demo pueden conmutarse sensores simulados.
+- En el modo real, primero actualiza el sketch integrado, cierra otras aplicaciones que usen el puerto serie y ejecuta `python -m dosificadora --web --mega-admin COM5` (Linux: sustituye por el puerto correspondiente). Define un PIN distinto del de demo; solo se permite acceso local. La web cliente, Stripe y la interfaz Tkinter no se conectan al firmware real por esta vía.
+- El nuevo firmware sigue bloqueado por defecto para diagnóstico. Las puertas aún no cableadas impiden ARM. No puentear entradas ni anular protecciones. El paro físico y la validación del hardware siguen pendientes.
+- Al salir, ocultar la pestaña o perder la sesión (3 s sin sondeo), se solicita STOP y se deja de enviar PING; el Mega mantiene su watchdog serial. Si se pierde la telemetría, los valores se muestran como no disponibles.
 
 ## Recorrido del cliente
 

@@ -12,6 +12,8 @@ class Transporte {
   EstadoCarro estado=C_IDLE;
   bool invertir=true; // mismo valor inicial del firmware anterior, verificar físicamente
   int pwmObjetivo=135,pwmActual=0;
+  int pwmSalida() const {return motor.pwmActual;}
+  int sentidoSalida() const {return motor.sentido;}
   void begin(){motor.begin();}
   bool mover(byte d,int direccion, const Sensores &s){
     if(estado==C_MOVIENDO||d<1||d>5||(direccion!=1&&direccion!=-1)||!s.cerradas()||s.cantidad()>1)return false;

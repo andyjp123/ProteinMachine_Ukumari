@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UKUMARI · Administración</title>
+<link rel="stylesheet" href="/static/admin.css">
+<script src="/static/admin.js" defer></script>
+</head>
+<body>
+<header class="header">
+  <div class="brand"><img src="/static/assets/bear.webp" alt=""><div><strong>UKUMARI</strong><small>ADMINISTRACIÓN</small></div></div>
+  <div class="header-actions"><span class="tag" id="source">Banco de pruebas</span><button id="stop" class="danger" hidden>■ PARAR TODO</button><button id="logout" class="secondary" hidden>Salir</button></div>
+</header>
+<main>
+<section id="login" class="login panel">
+  <h1>Acceso administrador</h1><p>Monitoreo de sensores y pruebas de actuadores.</p>
+  <form id="loginForm"><label for="pin">PIN de operador</label><input id="pin" type="password" autocomplete="off" required autofocus><button class="primary">Ingresar</button></form>
+  <p id="loginError" role="alert"></p><a href="/">Volver al inicio</a>
+</section>
+<div id="dashboard" hidden>
+  <div class="heading"><div><h1>Panel de control</h1><p id="connection">Esperando telemetría…</p></div><div class="status" id="armed">Sin datos</div></div>
+  <div id="notice" role="status" class="notice">Las salidas y los pasos corresponden a señales comandadas, no a medición de giro o caudal.</div>
+  <div class="layout">
+    <section class="panel sensors">
+      <h2>Sensores de posición <small>Activos LOW</small></h2>
+      <div class="rail" id="rail"></div>
+      <div class="safety"><div><small>Puerta de carga · D42</small><strong id="carga">—</strong></div><div><small>Puerta de entrega · D48</small><strong id="entrega">—</strong></div><div><small>Vaso · por peso</small><strong id="vaso">—</strong></div><div><small>HX711 (gramos) · D36 / D38</small><strong id="hx">—</strong></div></div>
+    </section>
+    <section class="panel weighing">
+      <h2>Pesaje</h2>
+      <div class="mass"><span id="mass">—</span><small>g</small></div>
+      <p>Promedio: <strong id="average">—</strong> g · Tara: <strong id="tare">—</strong></p>
+      <canvas id="chart" width="500" height="95" aria-label="Historial de masa de los últimos 30 segundos"></canvas>
+      <small>Últimos 30 s · masa instantánea</small>
+      <p>ADC: <strong id="raw">—</strong> · Calibración: <strong id="calibrated">—</strong></p>
+      <div class="form-line"><label>Factor de calibración (cuentas/g)<input type="number" id="factor" step="any" placeholder="Factor medido"></label><button class="secondary" data-action="calibrar">Calibrar</button></div>
+      <button class="secondary" data-action="tara" id="tareBtn">Tarar carro vacío</button>
+      <small>Desarma y vacía el carro antes de calibrar o tarar.</small>
+    </section>
+    <section class="panel outputs">
+      <h2>Actuadores <small>Salidas reportadas</small></h2>
+      <div class="act"><div><strong>Transporte</strong><small>D45 · D53 / D51</small></div><span id="carriage" class="value">—</span></div>
+      <div class="act"><div><strong>Bomba de agua</strong><small>Relé D33</small></div><span id="pump" class="value">—</span></div>
+      <div id="motorRows"></div>
+      <div class="counter"><div><small>Pulsos emitidos / objetivo</small><strong id="steps">—</strong></div><div><small>Vueltas estimadas</small><strong id="turns">—</strong></div><div><small>Frecuencia configurada</small><strong id="frequency">—</strong></div></div>
+      <p class="hint">Sentido + / − según polaridad lógica. PWM compartido D44; solo un agitador seleccionado. El contador pertenece al último eje reportado.</p>
+    </section>
+    <section class="panel controls">
+      <h2>Pruebas manuales</h2>
+      <div class="arm"><button class="primary" data-action="armar" id="armBtn">Habilitar actuadores (ARM)</button><small id="interlock">Esperando estado del firmware.</small></div>
+      <div class="test"><h3>Transporte</h3><div class="form-line"><label>PWM <input type="number" id="speed" min="1" max="255" value="135"></label><button data-action="velocidad" class="secondary">Aplicar</button></div><div class="button-row"><button data-action="avance">← Estación 1</button><button data-action="inicio">Estación 5 →</button></div></div>
+      <div class="test"><h3>Bomba de agua</h3><button data-action="bomba">Probar bomba · 6,4 s</button><small>Requiere vaso, HX711 y estación 5.</small></div>
+      <div class="test"><h3>Dosificación</h3><label>Conjunto <select id="channel"><option value="0">X · Chocolate</option><option value="1">Y · Vainilla</option><option value="2">Z · Leche</option></select></label>
+      <label>Sentido lógico <select id="direction"><option value="1">+ (DIR HIGH / IN1 HIGH)</option><option value="-1">− (DIR LOW / IN2 HIGH)</option></select></label>
+      <div class="form-line"><label>PWM agitador<input type="number" id="agPwm" min="1" max="255" value="100"></label><label>Duración (s)<input type="number" id="duration" min="0.1" max="10" step="0.1" value="3"></label></div><button data-action="agitador">Probar agitador</button>
+      <div class="form-line"><label>Pasos/vuelta<input type="number" id="spr" min="1" max="10000" value="200"></label><label>Vueltas<input type="number" id="revs" min="0.01" max="500" step="0.01" value="2"></label><label>Pasos/s<input type="number" id="pps" min="1" max="1000" value="200"></label></div><div class="button-row"><button data-action="tornillo">Probar tornillo</button><button class="secondary" data-action="cero">Poner contador a cero</button></div>
+      <small>Prueba por pulsos, máximo 30 s. Ajusta pasos/vuelta al microstepping real.</small></div>
+    </section>
+    <section class="panel" id="simulation" hidden><h2>Simulación de entradas</h2><p class="hint">Solo en modo virtual; no modifica pines físicos.</p><div id="switches" class="switches"></div></section>
+    <section class="panel log"><h2>Eventos del sistema</h2><div id="events" class="events" role="log"></div></section>
+  </div>
+</div>
+</main>
+</body>
+</html>

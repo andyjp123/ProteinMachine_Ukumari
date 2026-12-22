@@ -201,7 +201,14 @@ comprobar y calibrar en banco antes de uso físico.
 
 Telemetría: `SENS:1,0,0,0,0` (ejemplo posición), `SAFE:carga,entrega,vaso,hx`
 (1 = estado válido/cerrado/presente), `DOSIF MASS ms instant promedio pwm x_activo`
-y `DOSIF XCOUNT`. El firmware emite mensajes de etapa de banda y de dosis
+y `DOSIF XCOUNT`.
+El administrador web utiliza además, cada 250 ms:
+
+- `ACT:verificado,bomba,carro_pwm,carro_dir,ag_canal,ag_pwm,ag_dir,eje_canal,eje_activo,eje_dir,pasos,objetivo,spr,pps`. Canal -1: ninguno; 0=X, 1=Y, 2=Z. Sentido lógico -1/0/+1; el eje conserva su último DIR cuando se detiene. El contador corresponde al último eje utilizado. Las señales son comandadas y los pasos son pulsos emitidos, no feedback de encoder o caudal. `spr` corresponde al valor declarado para el microstepping y `pps` es la frecuencia configurada.
+- `WEIGHT:raw_valido,raw,calibrado,tarando`. RAW es el ADC sin convertir; usar únicamente si raw_valido=1. SAFE HX indica masa fresca después de calibración y tara, no disponibilidad del ADC bruto.
+- Pruebas atómicas del banco: `DOSIF TESTDC estacion pwm dir dur_ms pausa_ms` (100–10000 ms) y `DOSIF TESTSTEP estacion dir pasos pps spr` (hasta 30 s nominales, 1–1000 pps y máx. 100000 pulsos). Estaciones 4=X, 3=Y, 2=Z. Requieren ARM, libre y protecciones activas; no cambian la selección global DOSIF SELECT.
+
+El firmware emite mensajes de etapa de banda y de dosis
 `D_START`, `D_SCREW_START`, `D_FEED_OFF`, `D_DONE` y `ERROR:`.
 
 ## Validación

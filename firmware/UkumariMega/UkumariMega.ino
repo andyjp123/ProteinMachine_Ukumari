@@ -16,7 +16,7 @@ char buffer[192];
 byte usado=0;bool desborde=false;
 byte canalAdmin=0;
 uint16_t pasosVuelta[3]={200,200,200}; // solo para traducir comandos/telemetría
-uint32_t ultimoContador=0;
+uint32_t ultimoContador=0, ultAct=0;
 
 void err(const __FlashStringHelper *s){Serial.print(F("ERROR: "));Serial.println(s);}
 bool iguales(const char *a,const char *b){return a&&b&&!strcmp(a,b);}
@@ -33,6 +33,20 @@ bool canal(const char *s,byte &c){long est;if(!entero(s,est,2,4))return false;c=
 void contador(){
   Serial.print(F("DOSIF XCOUNT "));Serial.print(millis());Serial.print(' ');
   Serial.print(m.dosis.eje.emitidos);Serial.print(' ');Serial.print(pasosVuelta[m.dosis.eje.canal>=0?m.dosis.eje.canal:canalAdmin]);Serial.print(' ');Serial.println(m.dosis.eje.objetivo);
+}
+// Salidas comandadas, no realimentación de giro/caudal.
+void actuadores(){
+  Serial.print(F("ACT:"));Serial.print(Pines::VERIFICADO?1:0);Serial.print(',');
+  Serial.print(digitalRead(Pines::BOMBA)==HIGH?1:0);Serial.print(',');
+  Serial.print(m.carro.pwmSalida());Serial.print(',');Serial.print(m.carro.sentidoSalida());Serial.print(',');
+  Serial.print((int)m.dosis.agitadores.canal);Serial.print(',');Serial.print(m.dosis.agitadores.pwmActual);Serial.print(',');Serial.print(m.dosis.agitadores.sentido);Serial.print(',');
+  Serial.print((int)m.dosis.eje.canal);Serial.print(',');Serial.print(m.dosis.eje.activo?1:0);Serial.print(',');
+  Serial.print(m.dosis.eje.sentido);Serial.print(',');Serial.print(m.dosis.eje.emitidos);Serial.print(',');
+  Serial.print(m.dosis.eje.objetivo);Serial.print(',');Serial.print(pasosVuelta[m.dosis.eje.canal>=0?m.dosis.eje.canal:canalAdmin]);Serial.print(',');
+  Serial.println(m.dosis.eje.activo&&m.dosis.eje.periodo?1000000UL/m.dosis.eje.periodo:0);
+  Serial.print(F("WEIGHT:"));Serial.print(m.peso.rawValida()?1:0);Serial.print(',');
+  Serial.print(m.peso.rawActual());Serial.print(',');Serial.print(m.peso.calibrado()?1:0);Serial.print(',');
+  Serial.println(m.peso.tarando()?1:0);
 }
 void estado(){
   Serial.print(F("STATE UKUMARI_MEGA_V1_GIW "));
@@ -94,6 +108,19 @@ void dosif(char **a,byte n){
   if(iguales(a[0],"XZERO")&&n==1&&m.libre()){m.dosis.eje.emitidos=m.dosis.eje.objetivo=0;contador();return;}
   if(iguales(a[0],"DCSTOP")||iguales(a[0],"XSTOP")){if(n==1){m.stop();return;}}
   if(!m.listo()){err(F("DOSIF_NO_LISTO"));return;}
+  // Comandos atómicos de banco web: canal y prueba se validan juntos.
+  if(iguales(a[0],"TESTDC")&&n==6){
+    byte c;long pwm,dir,dur,pause;
+    if(canal(a[1],c)&&entero(a[2],pwm,1,255)&&direccion(a[3],dir)&&entero(a[4],dur,100,10000)&&entero(a[5],pause,200,30000)&&
+       m.banco.dc(m.dosis,c,dir,pwm,dur,pause,false)){Serial.println(F("DOSIF BUSY"));return;}
+    err(F("TESTDC_RECHAZADO"));return;
+  }
+  if(iguales(a[0],"TESTSTEP")&&n==6){
+    byte c;long dir,np,speed,spr;
+    if(canal(a[1],c)&&direccion(a[2],dir)&&entero(a[3],np,1,100000)&&entero(a[4],speed,1,1000)&&entero(a[5],spr,1,10000)&&
+       np<=30L*speed&&m.banco.pasos(m.dosis,c,dir,np,speed)){pasosVuelta[c]=spr;Serial.println(F("DOSIF X_BUSY"));return;}
+    err(F("TESTSTEP_RECHAZADO"));return;
+  }
   // Pruebas manuales acotadas. Mantener puertas cerradas y PING.
   if((iguales(a[0],"RUN")||iguales(a[0],"CYCLE"))&&n==5){
     long pwm,dir,dur,pause;
@@ -157,5 +184,6 @@ void loop(){
     else if(usado<sizeof(buffer)-1)buffer[usado++]=ch;else desborde=true;
   }
   m.tick();
+  if((uint32_t)(millis()-ultAct)>=250){ultAct=millis();actuadores();}
   if(m.dosis.eje.activo&&(uint32_t)(millis()-ultimoContador)>=200){ultimoContador=millis();contador();}
 }

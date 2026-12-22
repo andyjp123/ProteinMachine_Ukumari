@@ -80,6 +80,8 @@ int main(){
   setup();expectOff();assert(!m.armado);
   if(!Pines::VERIFICADO){
     cmd("ARM");cmd("FORWARD");cmd("DOSIF SELECT 4");cmd("DOSIF XRUN 0 1 5 10 200");
+    cmd("DOSIF TESTDC 2 100 1 500 200");cmd("DOSIF TESTSTEP 3 1 100 50 200");
+    advance(300);assert(Serial.log.find("ACT:0,0,0,0")!=std::string::npos);
     expectOff();assert(!m.armado);std::cout<<"OK pinout bloqueado por defecto\n";return 0;
   }
   // Vigilar cada escritura: nunca PWM común activo con dos direcciones
@@ -115,6 +117,20 @@ int main(){
   prep();
   // No hay perfil, no puede bombear ni iniciar pedido.
   cmd("RUN 4");assert(m.etapa==IDLE);expectOff();
+  // Banco web: selección atómica, telemetría de salida y contador.
+  cmd("DOSIF TESTDC 2 100 -1 5000 200");advance(300);
+  assert(m.dosis.agitadores.canal==2&&m.dosis.agitadores.sentido==-1);
+  assert(Serial.log.find("ACT:1,0,0,0,2,100,-1,")!=std::string::npos);
+  cmd("DOSIF TESTSTEP 3 1 400 200 200");assert(!m.dosis.eje.activo); // ocupado
+  cmd("STOP");expectOff();prep();
+  cmd("DOSIF TESTSTEP 3 -1 400 200 200");advance(300);
+  assert(m.dosis.eje.activo&&m.dosis.eje.canal==1&&m.dosis.eje.sentido==-1);
+  assert(m.dosis.eje.emitidos>0&&pasosVuelta[1]==200);
+  assert(Serial.log.find(",1,1,-1,")!=std::string::npos);
+  assert(Serial.log.find("WEIGHT:1,")!=std::string::npos);
+  cmd("STOP");expectOff();prep();
+  std::cout<<"OK banco web: TESTDC/TESTSTEP atomicos, ACT/WEIGHT, STOP\n";
+  for(byte i=0;i<3;i++)pulseCounts[Pines::STEP[i]]=0;
   config();cmd("RETURN_ON");
   cmd("RUN 4 MILK");assert(m.etapa==AGUA);assert(pins[Pines::BOMBA]==HIGH);
   hxRaw=36000;advance(6400);assert(m.etapa==MOV_POLVO);assert(pins[Pines::BOMBA]==LOW);
