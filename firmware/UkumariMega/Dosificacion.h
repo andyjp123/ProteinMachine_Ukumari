@@ -18,12 +18,10 @@ class Dosificacion {
  public:
   Perfil perfiles[3];
   Tornillos eje;
-  MotorDC agitadores[3]={{Pines::AG_PWM[0],Pines::AG_IN1[0],Pines::AG_IN2[0]},
-                          {Pines::AG_PWM[1],Pines::AG_IN1[1],Pines::AG_IN2[1]},
-                          {Pines::AG_PWM[2],Pines::AG_IN1[2],Pines::AG_IN2[2]}};
+  AgitadoresCompartidos agitadores;
   FaseDosis fase=D_IDLE; byte canal=0; float base=0,ganancia=0;
   uint32_t desde=0, agDesde=0, inicio=0; bool porMasa=false;
-  void begin(){eje.begin();for(byte i=0;i<3;i++)agitadores[i].begin();}
+  void begin(){eje.begin();agitadores.begin();}
   bool calibrada(byte c)const{return c<3&&perfiles[c].modo!=SIN_CALIBRAR;}
   bool ocupada()const{return fase>=D_BASE&&fase<=D_SETTLE;}
   bool valida(const Perfil &p)const{
@@ -39,7 +37,7 @@ class Dosificacion {
     return msPrev<=280000UL&&steps<=((300000UL-msPrev-10000UL)/1000UL)*p.velocidad;
   }
   bool configurar(byte c,const Perfil &p){if(c>2||ocupada()||!valida(p))return false;perfiles[c]=p;return true;}
-  void outputsOff(){eje.stop();for(byte i=0;i<3;i++)agitadores[i].stop();}
+  void outputsOff(){eje.stop();agitadores.stop();}
   void stop(){outputsOff();fase=D_IDLE;}
   void fail(const __FlashStringHelper *motivo){outputsOff();fase=D_FAIL;Serial.print(F("ERROR: DOSIFICACION "));Serial.println(motivo);}
   bool iniciar(byte c,Pesaje &peso){
@@ -52,7 +50,7 @@ class Dosificacion {
     const Perfil &p=perfiles[canal];uint32_t ciclo=2UL*(p.on+p.pausa);
     uint32_t f=(now-agDesde)%ciclo;
     int dir=f<p.on?1:f>=p.on+p.pausa&&f<2UL*p.on+p.pausa?-1:0;
-    if(dir==0)agitadores[canal].stop();else agitadores[canal].set(dir,p.pwm);
+    if(dir==0)agitadores.stop();else agitadores.set(canal,dir,p.pwm);
   }
   void comenzarTornillo(){
     const Perfil &p=perfiles[canal];uint32_t pasos=p.limite+(porMasa?p.cola:0);
@@ -86,7 +84,7 @@ class Dosificacion {
         // Corte por masa objetivo incluso durante descarga residual.
         if(porMasa&&ganancia>=p.objetivo){asentar(peso);break;}
         if(porMasa&&ganancia>=p.corte){
-          agitadores[canal].stop();eje.limitar(eje.emitidos+p.cola);fase=D_TAIL;
+          agitadores.stop();eje.limitar(eje.emitidos+p.cola);fase=D_TAIL;
           Serial.print(F("DOSIF D_FEED_OFF "));Serial.println(eje.emitidos);
           if(!eje.activo)asentar(peso);
           break;

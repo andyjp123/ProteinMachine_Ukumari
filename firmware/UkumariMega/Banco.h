@@ -13,7 +13,7 @@ class Banco {
   bool dc(Dosificacion &d,byte c,int dir,byte p,uint32_t t,uint32_t pMs,bool ciclo){
     if(ocupado()||c>2||d.ocupada()||!p||!t||t>60000UL||(dir!=1&&dir!=-1)||pMs<200||pMs>30000)return false;
     canal=c;dirAg=dir;pwm=p;duracion=t;pausa=pMs;inicio=millis();modo=ciclo?B_DC_CICLO:B_DC;
-    d.agitadores[c].set(dir,p);return true;
+    d.agitadores.set(c,dir,p);return true;
   }
   bool pasos(Dosificacion &d,byte c,int dir,uint32_t n,uint16_t velocidad){
     if(ocupado()||d.ocupada()||!n||n>1000000UL||!velocidad||velocidad>1000||n>120UL*velocidad)return false;
@@ -33,9 +33,9 @@ class Banco {
     if(!ocupado())return;
     uint32_t t=millis()-inicio;
     if(modo==B_DC||modo==B_DC_CICLO){
-      if(t<duracion)d.agitadores[canal].set(dirAg,pwm);
-      else if(modo==B_DC_CICLO&&t<duracion+pausa)d.agitadores[canal].stop();
-      else if(modo==B_DC_CICLO&&t<2UL*duracion+pausa)d.agitadores[canal].set(-dirAg,pwm);
+      if(t<duracion)d.agitadores.set(canal,dirAg,pwm);
+      else if(modo==B_DC_CICLO&&t<duracion+pausa)d.agitadores.stop();
+      else if(modo==B_DC_CICLO&&t<2UL*duracion+pausa)d.agitadores.set(canal,-dirAg,pwm);
       else {stop(d);Serial.println(F("DOSIF DONE"));}
       return;
     }
@@ -48,7 +48,7 @@ class Banco {
         else if(modoPatron==2){if(f<on)dir=dirAg;else if(f>=on+pausa&&f<2UL*on+pausa)dir=-dirAg;}
         else if(modoPatron==0&&f<on)dir=dirAg;
       }
-      if(dir)d.agitadores[canal].set(dir,pwm);else d.agitadores[canal].stop();
+      if(dir)d.agitadores.set(canal,dir,pwm);else d.agitadores.stop();
     }
     d.eje.tick();if(!d.eje.activo){stop(d);Serial.print(F("DOSIF X_DONE "));Serial.println(d.eje.emitidos);}
   }

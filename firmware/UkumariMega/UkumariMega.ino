@@ -2,8 +2,8 @@
   UKUMARI_MEGA_V1_GIW - Firmware conjunto de banco para Mega 2560.
   Las dos aplicaciones Python originales y los dos sketches originales se conservan.
   115200 baudios, comandos delimitados por LF. Ver PROTOCOLO.md.
-  IMPORTANTE: CONFIGURACION INICIAL BLOQUEADA. Verificar pinout real (D10 del
-  shield), polaridades y salidas sin potencia, y después habilitar Pines.h.
+  IMPORTANTE: CONFIGURACION INICIAL BLOQUEADA. Verificar pinout real (shield
+  personalizado), PWM comun D44, polaridades y salidas sin potencia, y después habilitar Pines.h.
   Ningún perfil de dosis se activa por defecto: calibrar cada ingrediente.
 */
 #include "Ciclo.h"

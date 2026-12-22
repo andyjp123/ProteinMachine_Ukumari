@@ -7,6 +7,7 @@ uint32_t msNow=0,usNow=0,pulseCounts[70]={};
 int pins[70]={},pwmPins[70]={},pinModeValues[70]={};
 long hxRaw=0;bool hxReady=true;
 SerialMock Serial;
+void (*pinWatcher)()=nullptr;
 #include "../../firmware/UkumariMega/UkumariMega.ino"
 
 void tick(unsigned ms=1){msNow+=ms;usNow+=ms*1000;loop();}
@@ -24,7 +25,8 @@ void expectOff(){
   assert(pins[Pines::BOMBA]==LOW);
   assert(pwmPins[Pines::CARRO_PWM]==0);
   assert(pins[Pines::ENABLE]==HIGH);
-  for(byte i=0;i<3;i++){assert(pwmPins[Pines::AG_PWM[i]]==0);assert(pins[Pines::STEP[i]]==LOW);}
+  assert(pwmPins[Pines::AG_PWM]==0);
+  for(byte i=0;i<3;i++){assert(pins[Pines::AG_IN1[i]]==LOW);assert(pins[Pines::AG_IN2[i]]==LOW);assert(pins[Pines::STEP[i]]==LOW);}
 }
 void prep(){
   m.stop();pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
@@ -60,12 +62,19 @@ int main(){
   std::set<int> pinset;
   auto add=[&](byte pin){assert(pinset.insert(pin).second);};
   auto pwmPin=[](byte pin){return (pin>=2&&pin<=13)||(pin>=44&&pin<=46);};
-  for(byte i=0;i<3;i++){add(Pines::STEP[i]);add(Pines::DIR[i]);add(Pines::AG_PWM[i]);assert(pwmPin(Pines::AG_PWM[i]));add(Pines::AG_IN1[i]);add(Pines::AG_IN2[i]);}
+  for(byte i=0;i<3;i++){add(Pines::STEP[i]);add(Pines::DIR[i]);add(Pines::AG_IN1[i]);add(Pines::AG_IN2[i]);}
   for(byte i=0;i<5;i++)add(Pines::IR[i]);
-  add(Pines::ENABLE);add(Pines::BOMBA);assert(Pines::BOMBA==9);
+  add(Pines::ENABLE);add(Pines::BOMBA);assert(Pines::BOMBA==33);
+  add(Pines::AG_PWM);assert(Pines::AG_PWM==44&&pwmPin(Pines::AG_PWM));
   add(Pines::CARRO_PWM);assert(pwmPin(Pines::CARRO_PWM));add(Pines::CARRO_IN1);add(Pines::CARRO_IN2);
-  add(Pines::HX_DT);add(Pines::HX_SCK);add(Pines::PUERTA_CARGA);add(Pines::PUERTA_ENTREGA);add(Pines::RESERVA_VASO);
-  std::cout<<"OK pines unicos; ENABLE compartido intencionalmente\n";
+  add(Pines::HX_DT);add(Pines::HX_SCK);add(Pines::PUERTA_CARGA);add(Pines::PUERTA_ENTREGA);
+  assert(Pines::CARRO_PWM==45&&Pines::CARRO_IN1==53&&Pines::CARRO_IN2==51);
+  const byte expected1[]={49,43,39},expected2[]={47,41,37},expectedIR[]={23,25,27,29,31};
+  for(byte i=0;i<3;i++){assert(Pines::AG_IN1[i]==expected1[i]);assert(Pines::AG_IN2[i]==expected2[i]);}
+  for(byte i=0;i<5;i++)assert(Pines::IR[i]==expectedIR[i]);
+  assert(Pines::HX_DT==36&&Pines::HX_SCK==38);
+  assert(Pines::PUERTA_CARGA==42&&Pines::PUERTA_ENTREGA==48);
+  std::cout<<"OK tabla shield; D8 y D44 compartidos intencionalmente\n";
   for(int &p:pins)p=HIGH;
   pins[Pines::IR[4]]=LOW;pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
   setup();expectOff();assert(!m.armado);
@@ -73,6 +82,36 @@ int main(){
     cmd("ARM");cmd("FORWARD");cmd("DOSIF SELECT 4");cmd("DOSIF XRUN 0 1 5 10 200");
     expectOff();assert(!m.armado);std::cout<<"OK pinout bloqueado por defecto\n";return 0;
   }
+  // Vigilar cada escritura: nunca PWM común activo con dos direcciones
+  // seleccionadas ni con un par de direcciones distinto de los esperados.
+  pinWatcher=[](){
+    if(pwmPins[Pines::AG_PWM]>0){
+      int activos=0;
+      for(byte i=0;i<3;i++){
+        int a=pins[Pines::AG_IN1[i]],b=pins[Pines::AG_IN2[i]];
+        if(a!=b)activos++;else assert(a==LOW&&b==LOW);
+      }
+      assert(activos==1);
+    }
+  };
+  // Test directo de conmutación del controlador compartido (solo mock).
+  auto &ag=m.dosis.agitadores;
+  ag.set(0,1,120);assert(ag.canal==0&&pwmPins[44]==120&&pins[49]==HIGH&&pins[47]==LOW);
+  ag.set(1,1,150);assert(ag.canal==-1&&pwmPins[44]==0);
+  msNow+=199;usNow+=199000;ag.set(1,1,150);assert(ag.canal==-1);
+  msNow++;usNow+=1000;ag.set(1,1,150);assert(ag.canal==1&&pwmPins[44]==150&&pins[43]==HIGH&&pins[41]==LOW);
+  ag.set(1,-1,90);assert(ag.canal==-1&&pwmPins[44]==0);
+  msNow+=200;usNow+=200000;ag.set(1,-1,90);
+  assert(ag.canal==1&&pins[43]==LOW&&pins[41]==HIGH&&pwmPins[44]==90);
+  ag.stop();expectOff();
+  msNow+=200;usNow+=200000;ag.set(2,1,175);
+  assert(ag.canal==2&&pins[39]==HIGH&&pins[37]==LOW&&pwmPins[44]==175);
+  ag.stop();expectOff();
+  std::cout<<"OK D44 comun: seleccion X/Y/Z, inhibicion cruzada, pausa inversion, STOP\n";
+  // Puertas aún sin cablear: pull-up equivale a abiertas, ARM prohibido.
+  pins[Pines::PUERTA_CARGA]=HIGH;pins[Pines::PUERTA_ENTREGA]=HIGH;
+  cmd("ARM");assert(!m.armado);expectOff();
+  std::cout<<"OK puertas sin cablear bloquean armado\n";
   prep();
   // No hay perfil, no puede bombear ni iniciar pedido.
   cmd("RUN 4");assert(m.etapa==IDLE);expectOff();

@@ -143,7 +143,7 @@ class Maquina {
       for(byte i=1;i<=5;i++){if(i>1)Serial.print(',');Serial.print(sensores.en(i)?1:0);}Serial.println();
       Serial.print(F("SAFE:"));Serial.print(sensores.cargaCerrada()?1:0);Serial.print(',');Serial.print(sensores.entregaCerrada()?1:0);Serial.print(',');Serial.print(presente()?1:0);Serial.print(',');Serial.println(peso.fresh()?1:0);
       if(peso.fresh()){
-        Serial.print(F("DOSIF MASS "));Serial.print(now);Serial.print(' ');Serial.print(peso.instant,4);Serial.print(' ');Serial.print(peso.promedio,4);Serial.print(' ');Serial.print(dosis.agitadores[dosis.canal].pwmActual);Serial.print(' ');Serial.println(dosis.eje.activo?1:0);
+        Serial.print(F("DOSIF MASS "));Serial.print(now);Serial.print(' ');Serial.print(peso.instant,4);Serial.print(' ');Serial.print(peso.promedio,4);Serial.print(' ');Serial.print(dosis.agitadores.pwmActual);Serial.print(' ');Serial.println(dosis.eje.activo?1:0);
       }
     }
   }

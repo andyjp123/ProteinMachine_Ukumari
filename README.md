@@ -34,7 +34,7 @@ El puerto **Arduino virtual** se conecta automáticamente. Puedes realizar pedid
 
 ### Firmware integrado Mega 2560 (banco de puesta en marcha)
 
-Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores, bomba D9 activa HIGH, carro, HX711 único en el carro, cinco IR y dos puertas. Chocolate/vainilla/leche tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. La verificación del pinout y ARM son obligatorios; por defecto las salidas están bloqueadas. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
+Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores con PWM D44 compartido, bomba D33 activa HIGH, carro con PWM D45, HX711 único en el carro, cinco IR y dos puertas previstas con protección activa (todavía no cableadas). Chocolate/vainilla/leche tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. La verificación del pinout y ARM son obligatorios; por defecto las salidas están bloqueadas. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
 
 La terminal de puesta en marcha es `python -m dosificadora.mega_terminal COM5 --telemetria` (ajustar puerto). El nuevo firmware **no está conectado aún a Tkinter ni a web**; las interfaces y los dos firmwares originales se conservan.
 

@@ -18,31 +18,48 @@ el controlador.
 | Tornillo chocolate X (est. 4) | D2 | D5 | D8 |
 | Tornillo vainilla Y (est. 3) | D3 | D6 | D8 |
 | Tornillo leche Z (est. 2) | D4 | D7 | D8 |
-| Agitador chocolate | D44 | D39 | D37 |
-| Agitador vainilla | D45 | D38 | D40 |
-| Agitador leche | D46 | D41 | D43 |
-| Motor carro | D10 | D27 | D28 |
-| HX711 del carro | D30 | D31 | — |
+| Agitador chocolate | D44 común | D49 | D47 |
+| Agitador vainilla | D44 común | D43 | D41 |
+| Agitador leche | D44 común | D39 | D37 |
+| Motor carro | D45 | D53 | D51 |
+| HX711 del carro | D36 | D38 | — |
 
 | Elemento | Pin | Lógica |
 |---|---|---|
-| Relé bomba agua | D9 | HIGH = encendido |
-| IR estación 1 | D22 | LOW = detectado |
-| IR estación 2 | D23 | LOW = detectado |
-| IR estación 3 | D24 | LOW = detectado |
-| IR estación 4 | D25 | LOW = detectado |
-| IR estación 5 | D26 | LOW = detectado |
+| Relé bomba agua | D33 | HIGH = encendido |
+| IR estación 1 | D23 | LOW = detectado |
+| IR estación 2 | D25 | LOW = detectado |
+| IR estación 3 | D27 | LOW = detectado |
+| IR estación 4 | D29 | LOW = detectado |
+| IR estación 5 | D31 | LOW = detectado |
 | Puerta carga | D42 | LOW = cerrada |
 | Puerta recolección | D48 | LOW = cerrada |
 
-El HX711 mide la plataforma con el vaso, no la tolva. D36 queda libre: no
-hay sensor digital independiente de vaso. ENABLE D8 activo LOW es compartido
-por los tres drivers del CNC Shield; solo un eje recibe pulsos a la vez,
-aunque el ENABLE pueda energizar los otros drivers. D9 debe quedar reservado
-exclusivamente para el relé. **D10** se reutiliza como PWM del carro; verificar
-la continuidad y que el conector de límite de eje Y del shield no tenga un
-interruptor ni circuito en conflicto. No conectar cargas de potencia a los
-pines del Mega: estos son señales de control.
+Pinout del shield personalizado comunicado el 22/12/2026. DC 2 = chocolate,
+DC 3 = vainilla, DC 4 = leche (confirmado). El HX711 mide la plataforma con el
+vaso, no la tolva; no hay sensor digital independiente de vaso. Se conserva la
+polaridad activa HIGH del relé indicada para el montaje anterior, ahora en D33.
+ENABLE D8 activo LOW es compartido por los tres drivers del CNC Shield; solo un
+eje recibe pulsos a la vez, aunque el ENABLE pueda energizar los otros drivers.
+
+El PWM D44 se comparte entre los tres EN de los agitadores. Un controlador
+único selecciona el par IN del agitador activo y mantiene los otros pares
+LOW/LOW; siempre apaga D44 y neutraliza las direcciones antes de cambiar de
+canal o sentido, con pausa mínima de 200 ms. No se permite girar varios
+agitadores simultáneamente ni definir PWM distintos al mismo tiempo. La
+combinación LOW/LOW suele indicar frenado en el XY-160D; comprobar en el
+modelo real que no produce movimiento no deseado. Medir la corriente
+combinada de las tres entradas EN (no la corriente de motores): el pinout
+oficial del Mega indica 20 mA máximos por E/S, y además existen límites de
+corriente conjunta del microcontrolador. Si se requiere, usar un buffer
+lógico compatible; no asumir que las tres entradas pueden conectarse
+directamente sin medir. D45 es el PWM independiente del transporte.
+No conectar cargas de potencia a los pines del Mega: son señales de control.
+
+D42 y D48 quedan **previstos, todavía no cableados**. Se conserva su
+interbloqueo activo y las entradas INPUT_PULLUP interpretan una puerta
+desconectada como abierta (HIGH); el firmware rechaza ARM hasta que ambas se
+encuentren cerradas (LOW). No puentear los sensores para realizar pedidos.
 
 Verificar pinout del shield concreto, polaridad de motor, microstepping, sentido,
 tensión de señales, referencias de masa y drivers con el equipo desenergizado.
@@ -62,7 +79,7 @@ funciones certificadas de seguridad.
 3. Cargar **sin potencia en actuadores**. El valor
    `UKUMARI_PINOUT_VERIFICADO 0` en `Pines.h` bloquea `ARM` y todos los
    comandos que energizan salidas. Inspeccionar señales, IR, puertas y HX711
-   por serie. Confirmar D9 apagado LOW, D8 deshabilitado HIGH, PWM apagado y
+   por serie. Confirmar D33 apagado LOW, D8 deshabilitado HIGH, PWM apagado y
    polaridad de todas las entradas.
 4. Después de verificar el montaje, y solo para puesta en marcha supervisada,
    modificar el valor a 1 y volver a compilar/cargar. No iniciar un pedido aún;
@@ -196,7 +213,8 @@ bash tests/firmware_host/run_tests.sh
 ```
 
 Compila el sketch en C++11 con Arduino y HX711 simulados (sin energizar hardware).
-Prueba pinout bloqueado por defecto, pedidos chocolate+leche y vainilla sin leche,
+Prueba asignación del shield, selección exclusiva de los tres agitadores por D44,
+pausa de conmutación, puertas desconectadas bloqueando ARM, pinout bloqueado por defecto, pedidos chocolate+leche y vainilla sin leche,
 referencias independientes, recolección/retorno, puerta abierta, watchdog, STOP,
 exclusividad del banco, retirada del vaso, desconexión de HX711, falta de flujo,
 perfil inválido, masa insuficiente y timeout del carro. Falta compilar con

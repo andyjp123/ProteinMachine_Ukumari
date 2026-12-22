@@ -17,12 +17,13 @@ struct __FlashStringHelper;
 extern uint32_t msNow, usNow;
 extern int pins[70], pwmPins[70], pinModeValues[70];
 extern uint32_t pulseCounts[70];
+extern void (*pinWatcher)();
 inline uint32_t millis(){return msNow;}
 inline uint32_t micros(){return usNow;}
 inline void pinMode(byte p,byte m){pinModeValues[p]=m;}
-inline void digitalWrite(byte p,byte v){if(v==HIGH&&pins[p]==LOW)pulseCounts[p]++;pins[p]=v;}
+inline void digitalWrite(byte p,byte v){if(v==HIGH&&pins[p]==LOW)pulseCounts[p]++;pins[p]=v;if(pinWatcher)pinWatcher();}
 inline int digitalRead(byte p){return pins[p];}
-inline void analogWrite(byte p,int v){pwmPins[p]=v;pins[p]=v?HIGH:LOW;}
+inline void analogWrite(byte p,int v){pwmPins[p]=v;pins[p]=v?HIGH:LOW;if(pinWatcher)pinWatcher();}
 inline void delayMicroseconds(unsigned int us){usNow+=us;}
 template<typename T> T constrain(T a,T l,T h){return std::max(l,std::min(a,h));}
 class SerialMock {
