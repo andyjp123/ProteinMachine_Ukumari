@@ -23,16 +23,14 @@ class CicloWebTest(unittest.TestCase):
         self.reloj.return_value = segundos
         return self.ciclo.estado()
 
-    def pagar(self, sabor="chocolate", leche=True):
-        pedido = self.accion("pedido", sabor=sabor, leche=leche)
+    def pagar(self, sabor="chocolate"):
+        pedido = self.accion("pedido", sabor=sabor)
         self.accion("pagar", token=pedido["pedido"]["token"])
         return pedido
 
     def iniciar(self):
         self.pagar()
-        self.accion("puerta", cerrada=False)
-        self.accion("vaso", presente=True)
-        return self.accion("puerta", cerrada=True)
+        return self.accion("vaso", presente=True)
 
     def test_flujo_completo(self):
         inicio = self.iniciar()
@@ -46,55 +44,49 @@ class CicloWebTest(unittest.TestCase):
         self.assertEqual(fin["paso"], "recoger")
         self.assertEqual(fin["avance"], 100)
         self.assertEqual(fin["estacion"], 1)
-        with self.assertRaises(AccionInvalida):
-            self.accion("vaso", presente=False)
-        self.accion("puerta", cerrada=False)
-        self.accion("vaso", presente=False)
-        self.assertEqual(self.accion("puerta", cerrada=True)["paso"], "retorno")
+        self.assertEqual(self.accion("vaso", presente=False)["paso"], "retorno")
         self.assertEqual(self.avanzar(23)["paso"], "inicio")
         self.assertEqual(self.ciclo.estado()["estacion"], 5)
 
-    def test_interbloqueos_y_pago(self):
-        p = self.accion("pedido", sabor="vainilla", leche=False)
+    def test_pago_y_ausencia_de_opcion_de_leche_o_puerta(self):
+        with self.assertRaises(AccionInvalida):
+            self.accion("pedido", sabor="chocolate", leche=True)
+        p = self.accion("pedido", sabor="vainilla")
+        self.assertEqual(p["pedido"]["base"], "agua")
+        self.assertNotIn("leche", p["pedido"])
+        self.assertNotIn("puerta_cerrada", p)
         with self.assertRaises(AccionInvalida):
             self.accion("pagar", token="no-valido")
         with self.assertRaises(AccionInvalida):
-            self.accion("puerta", cerrada=False)
-        self.assertEqual(self.accion("pagar", token=p["pedido"]["token"])["paso"], "vaso")
+            self.accion("vaso", presente=True)
         self.assertEqual(self.accion("pagar", token=p["pedido"]["token"])["paso"], "vaso")
         with self.assertRaises(AccionInvalida):
-            self.accion("vaso", presente=True)
-        self.accion("puerta", cerrada=False)
-        self.assertEqual(self.accion("puerta", cerrada=True)["paso"], "vaso")
-        self.accion("puerta", cerrada=False)
-        self.accion("vaso", presente=True)
-        self.assertEqual(self.ciclo.estado()["paso"], "vaso")
-        self.accion("vaso", presente=False)
-        self.assertEqual(self.accion("puerta", cerrada=True)["paso"], "vaso")
-
-    def test_puerta_abierta_detiene_ciclo(self):
-        self.iniciar()
-        self.avanzar(2)
-        estado = self.accion("puerta", cerrada=False)
-        self.assertEqual(estado["paso"], "error")
-        self.assertEqual(self.avanzar(60)["paso"], "error")
-        self.assertEqual(self.accion("reiniciar")["paso"], "inicio")
+            self.accion("puerta", cerrada=False)
+        self.assertEqual(self.accion("vaso", presente=True)["paso"], "preparando")
 
     def test_perdida_de_vaso_detiene_ciclo(self):
         self.iniciar()
         self.assertEqual(self.accion("vaso", presente=False)["paso"], "error")
 
+    def test_fresa_estacion_dos_y_retorno(self):
+        p = self.pagar("fresa")
+        self.assertEqual(p["pedido"]["estacion"], 2)
+        self.assertEqual(p["pedido"]["centavos"], 450)
+        self.accion("vaso", presente=True)
+        self.assertEqual(self.avanzar(10)["estacion"], 2)
+        self.assertEqual(self.avanzar(20)["paso"], "recoger")
+        self.assertEqual(self.accion("vaso", presente=False)["paso"], "retorno")
+        self.assertEqual(self.avanzar(26)["paso"], "inicio")
+
     def test_vainilla_y_cancelacion(self):
-        p = self.accion("pedido", sabor="vainilla", leche=False)
+        p = self.accion("pedido", sabor="vainilla")
         self.assertEqual(p["pedido"]["estacion"], 3)
         token = p["pedido"]["token"]
         self.accion("cancelar")
         with self.assertRaises(AccionInvalida):
             self.accion("pagar", token=token)
-        self.pagar("vainilla", False)
-        self.accion("puerta", cerrada=False)
+        self.pagar("vainilla")
         self.accion("vaso", presente=True)
-        self.accion("puerta", cerrada=True)
         self.assertEqual(self.avanzar(9)["estacion"], 3)
         self.assertEqual(self.avanzar(19)["paso"], "recoger")
 
@@ -118,10 +110,10 @@ class ServidorWebTest(unittest.TestCase):
             return json.load(r)
 
     def test_archivos_y_pago(self):
-        for path in ("/", "/static/app.js", "/static/estilo.css", "/static/qr.js", "/static/assets/chocolate.webp", "/demo-pago"):
+        for path in ("/", "/static/app.js", "/static/estilo.css", "/static/qr.js", "/static/assets/chocolate.webp", "/static/assets/strawberry.webp", "/demo-pago"):
             self.assertTrue(self.get(path))
         self.assertEqual(json.loads(self.get("/api/estado"))["paso"], "inicio")
-        p = self.post("pedido", sabor="chocolate", leche=True)
+        p = self.post("pedido", sabor="fresa")
         self.assertEqual(self.post("pagar", token=p["pedido"]["token"])["paso"], "vaso")
         with self.assertRaises(HTTPError):
             self.post("cancelar")

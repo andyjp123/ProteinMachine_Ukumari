@@ -328,9 +328,10 @@ class BandaDualApp:
         stations_btn_row = tk.Frame(action_card, bg=BG_CARD)
         stations_btn_row.pack(expand=True, fill="x", padx=20)
 
-        for numero, (estacion, producto) in enumerate(PRODUCTOS.items(), start=1):
+        for estacion, producto in PRODUCTOS.items():
             main_t = f"ESTACIÓN {estacion}"
-            sub_t = f"Proteína {numero}  •  {producto.precio}"
+            sabor = producto.nombre.split(" (", 1)[0].replace("Batido ", "")
+            sub_t = f"{sabor}  •  {producto.precio}"
             btn = tk.Button(
                 stations_btn_row,
                 text=f"{main_t}\n{sub_t}",

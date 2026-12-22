@@ -9,6 +9,7 @@ from ..pagos import PRODUCTOS
 SABORES = {
     "chocolate": {"nombre": "Chocolate", "estacion": 4, "centavos": PRODUCTOS[4].centavos},
     "vainilla": {"nombre": "Vainilla", "estacion": 3, "centavos": PRODUCTOS[3].centavos},
+    "fresa": {"nombre": "Fresa", "estacion": 2, "centavos": PRODUCTOS[2].centavos},
 }
 ETAPAS = ("liquido", "hacia_polvo", "polvo", "hacia_entrega", "entrega")
 # Duraciones orientativas, no mediciones de masa ni estimación de tiempo real.
@@ -30,7 +31,6 @@ class CicloWeb:
         self.paso = "inicio"
         self.pedido = None
         self.vaso = False
-        self.puerta_cerrada = True
         self.estacion = 5
         self.etapa = None
         self.inicio_etapa = reloj()
@@ -56,7 +56,6 @@ class CicloWeb:
         self.paso = "inicio"
         self.pedido = None
         self.vaso = False
-        self.puerta_cerrada = True
         self.etapa = None
         self.error = ""
 
@@ -90,7 +89,7 @@ class CicloWeb:
             self._actualizar()
 
     def _comenzar(self):
-        if self.paso != "vaso" or not self.pedido or not self.pedido["pagado"] or not self.vaso or not self.puerta_cerrada:
+        if self.paso != "vaso" or not self.pedido or not self.pedido["pagado"] or not self.vaso:
             return
         self.paso = "preparando"
         self._etapa("liquido")
@@ -102,10 +101,12 @@ class CicloWeb:
             if accion == "pedido":
                 if self.paso != "inicio":
                     raise AccionInvalida("Ya existe un pedido en curso.")
-                sabor, leche = datos.get("sabor"), datos.get("leche")
-                if not isinstance(sabor, str) or sabor not in SABORES or type(leche) is not bool:
-                    raise AccionInvalida("Selecciona un sabor y una opción de leche.")
-                self.pedido = dict(SABORES[sabor], sabor=sabor, leche=leche, token=uuid4().hex, pagado=False)
+                sabor = datos.get("sabor")
+                if not isinstance(sabor, str) or sabor not in SABORES:
+                    raise AccionInvalida("Selecciona uno de los tres sabores.")
+                if "leche" in datos:
+                    raise AccionInvalida("La bebida se prepara exclusivamente con agua.")
+                self.pedido = dict(SABORES[sabor], sabor=sabor, base="agua", token=uuid4().hex, pagado=False)
                 self.paso = "pago"
             elif accion == "pagar":
                 if not self.pedido or self.pedido["token"] != datos.get("token"):
@@ -119,31 +120,22 @@ class CicloWeb:
                 if self.paso != "pago":
                     raise AccionInvalida("Solo se puede cancelar antes de confirmar el pago de prueba.")
                 self._limpiar()
-            elif accion == "puerta":
-                cerrada = datos.get("cerrada")
-                if type(cerrada) is not bool or self.paso not in ("vaso", "preparando", "recoger"):
-                    raise AccionInvalida("La puerta no está disponible en esta etapa.")
-                self.puerta_cerrada = cerrada
-                if self.paso == "preparando" and not cerrada:
-                    self._detener("Se abrió la puerta durante la preparación. Ciclo virtual detenido.")
-                else:
-                    self._comenzar()
-                    if self.paso == "recoger" and not self.vaso and cerrada:
-                        self.paso = "retorno"
-                        self._enviar("HOME")
             elif accion == "vaso":
                 presente = datos.get("presente")
                 if type(presente) is not bool:
                     raise AccionInvalida("Estado de vaso inválido.")
-                if self.paso == "vaso" and not self.puerta_cerrada:
-                    self.vaso = presente
-                elif self.paso == "recoger" and not self.puerta_cerrada and presente is False:
+                if self.paso == "vaso" and presente:
+                    self.vaso = True
+                    self._comenzar()
+                elif self.paso == "recoger" and not presente:
                     self.vaso = False
-                elif self.paso == "preparando" and presente is False:
+                    self.paso = "retorno"
+                    self._enviar("HOME")
+                elif self.paso == "preparando" and not presente:
                     self.vaso = False
                     self._detener("No se detecta el vaso. Ciclo virtual detenido.")
                 else:
-                    raise AccionInvalida("Abre la puerta en la etapa indicada antes de colocar o retirar el vaso.")
+                    raise AccionInvalida("La entrada del vaso no está disponible en esta etapa.")
             elif accion == "reiniciar":
                 if self.paso != "error":
                     raise AccionInvalida("Solo está disponible tras una interrupción del ciclo virtual.")
@@ -170,7 +162,7 @@ class CicloWeb:
                 avance = 100
             return {
                 "paso": self.paso, "pedido": dict(self.pedido) if self.pedido else None,
-                "vaso": self.vaso, "puerta_cerrada": self.puerta_cerrada,
+                "vaso": self.vaso,
                 "estacion": self.estacion, "etapa": self.etapa, "avance": avance,
                 "error": self.error, "demo": True, "sabores": SABORES,
             }

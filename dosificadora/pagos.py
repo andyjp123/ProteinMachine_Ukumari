@@ -50,9 +50,9 @@ class Producto:
 
 
 PRODUCTOS = {
-    4: Producto("Batido Proteína 1 (Estación 4)", 350),
-    3: Producto("Batido Proteína 2 (Estación 3)", 400),
-    2: Producto("Batido Proteína 3 (Estación 2)", 450),
+    4: Producto("Batido Chocolate (Estación 4)", 350),
+    3: Producto("Batido Vainilla (Estación 3)", 400),
+    2: Producto("Batido Fresa (Estación 2)", 450),
 }
 
 

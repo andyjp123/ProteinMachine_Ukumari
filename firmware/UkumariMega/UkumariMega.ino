@@ -1,5 +1,5 @@
 /*
-  UKUMARI_MEGA_V1_GIW - Firmware conjunto de banco para Mega 2560.
+  UKUMARI_MEGA_V2_AGUA - Firmware conjunto de banco para Mega 2560.
   Las dos aplicaciones Python originales y los dos sketches originales se conservan.
   115200 baudios, comandos delimitados por LF. Ver PROTOCOLO.md.
   IMPORTANTE: CONFIGURACION INICIAL BLOQUEADA. Verificar pinout real (shield
@@ -49,7 +49,7 @@ void actuadores(){
   Serial.println(m.peso.tarando()?1:0);
 }
 void estado(){
-  Serial.print(F("STATE UKUMARI_MEGA_V1_GIW "));
+  Serial.print(F("STATE UKUMARI_MEGA_V2_AGUA "));
   Serial.print((int)m.etapa);Serial.print(' ');Serial.print(m.armado?1:0);Serial.print(' ');
   Serial.print(m.banco.ocupado()?1:0);Serial.print(' ');Serial.print(m.dosis.ocupada()?1:0);Serial.print(' ');
   Serial.println(m.peso.tarado()?1:0);
@@ -83,7 +83,7 @@ void configurar(char **a,byte n){
 }
 void dosif(char **a,byte n){
   if(n<1){err(F("DOSIF_FORMATO"));return;}
-  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("DOSIF READY UKUMARI_MEGA_V1_GIW"));Serial.println(F("DOSIF CAP MULTI GIW TURNS"));estado();return;}
+  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("DOSIF READY UKUMARI_MEGA_V2_AGUA"));Serial.println(F("DOSIF CAP MULTI GIW TURNS"));estado();return;}
   if(iguales(a[0],"STATUS")&&n==1){estado();contador();return;}
   if(iguales(a[0],"PING")&&n==1){m.heartbeat();Serial.println(F("DOSIF PONG"));return;}
   if(iguales(a[0],"STOP")&&n==1){m.stop();return;} // paro global deliberadamente
@@ -121,7 +121,7 @@ void dosif(char **a,byte n){
        np<=30L*speed&&m.banco.pasos(m.dosis,c,dir,np,speed)){pasosVuelta[c]=spr;Serial.println(F("DOSIF X_BUSY"));return;}
     err(F("TESTSTEP_RECHAZADO"));return;
   }
-  // Pruebas manuales acotadas. Mantener puertas cerradas y PING.
+  // Pruebas manuales acotadas. Requieren protecciones fijas verificadas y PING.
   if((iguales(a[0],"RUN")||iguales(a[0],"CYCLE"))&&n==5){
     long pwm,dir,dur,pause;
     if(entero(a[1],pwm,1,255)&&direccion(a[2],dir)&&entero(a[3],dur,100,60000)&&entero(a[4],pause,200,30000)&&
@@ -153,9 +153,9 @@ void comando(char *line){
   if(t||!n){err(F("FORMATO"));return;}
   if(iguales(a[0],"STOP")&&n==1){m.stop();return;}
   if(iguales(a[0],"PING")&&n==1){m.heartbeat();Serial.println(F("PONG"));return;}
-  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("READY UKUMARI_MEGA_V1_GIW"));estado();return;}
+  if(iguales(a[0],"HELLO")&&n==1){Serial.println(F("READY UKUMARI_MEGA_V2_AGUA"));estado();return;}
   if(iguales(a[0],"STATUS")&&n==1){estado();return;}
-  if(iguales(a[0],"ARM")&&n==1){if(m.arm())Serial.println(F("ARM OK"));else err(F("ARM BLOQUEADO: comprobar PINES, puertas y estado"));return;}
+  if(iguales(a[0],"ARM")&&n==1){if(m.arm())Serial.println(F("ARM OK"));else err(F("ARM BLOQUEADO: comprobar pinout, protecciones fijas y estado"));return;}
   if(iguales(a[0],"DOSIF")){dosif(a+1,n-1);return;}
   if(iguales(a[0],"RETURN_ON")&&n==1&&m.libre()){m.retAuto=true;Serial.println(F("Retorno automatico a Estacion 5: ACTIVADO"));return;}
   if(iguales(a[0],"RETURN_OFF")&&n==1&&m.libre()){m.retAuto=false;Serial.println(F("Retorno automatico a Estacion 5: DESACTIVADO"));return;}
@@ -167,8 +167,8 @@ void comando(char *line){
     float lleno,vacio;if(decimal(a[1],lleno,1,2000)&&decimal(a[2],vacio,0.1f,500)&&vacio<lleno){m.umbralVaso=lleno;m.umbralVacio=vacio;Serial.println(F("CUP OK"));return;}
   }
   bool ok=false;
-  if(iguales(a[0],"RUN")&&(n==2||(n==3&&iguales(a[2],"MILK")))){
-    long est;if(entero(a[1],est,3,4))ok=m.iniciarPedido(est,n==3);
+  if(iguales(a[0],"RUN")&&n==2){
+    long est;if(entero(a[1],est,2,4))ok=m.iniciarPedido(est);
   }else if(iguales(a[0],"HOME")&&n==1)ok=m.home();
   else if(iguales(a[0],"FORWARD")&&n==1)ok=m.manualCarro(1,-1);
   else if(iguales(a[0],"REVERSE")&&n==1)ok=m.manualCarro(5,1);

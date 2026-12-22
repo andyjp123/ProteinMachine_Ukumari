@@ -16,7 +16,7 @@ class Transporte {
   int sentidoSalida() const {return motor.sentido;}
   void begin(){motor.begin();}
   bool mover(byte d,int direccion, const Sensores &s){
-    if(estado==C_MOVIENDO||d<1||d>5||(direccion!=1&&direccion!=-1)||!s.cerradas()||s.cantidad()>1)return false;
+    if(estado==C_MOVIENDO||d<1||d>5||(direccion!=1&&direccion!=-1)||!Pines::VERIFICADO||s.cantidad()>1)return false;
     destino=d;dir=direccion;inicio=ultimaRampa=millis();pwmActual=0;motor.stop();
     if(s.en(d)){estado=C_LLEGADO;return true;}
     estado=C_MOVIENDO;return true;
@@ -26,7 +26,7 @@ class Transporte {
   void tick(const Sensores &s){
     if(estado!=C_MOVIENDO)return;
     uint32_t now=millis();
-    if(!s.cerradas()||s.cantidad()>1||(uint32_t)(now-inicio)>=15000UL){error();return;}
+    if(!Pines::VERIFICADO||s.cantidad()>1||(uint32_t)(now-inicio)>=15000UL){error();return;}
     if(s.en(destino)){stop();estado=C_LLEGADO;return;}
     // No seguir contra un extremo si se alcanzó un extremo diferente al esperado.
     if((dir<0&&s.en(1))||(dir>0&&s.en(5))){error();return;}

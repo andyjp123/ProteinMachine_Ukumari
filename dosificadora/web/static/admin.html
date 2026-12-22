@@ -24,7 +24,7 @@
     <section class="panel sensors">
       <h2>Sensores de posición <small>Activos LOW</small></h2>
       <div class="rail" id="rail"></div>
-      <div class="safety"><div><small>Puerta de carga · D42</small><strong id="carga">—</strong></div><div><small>Puerta de entrega · D48</small><strong id="entrega">—</strong></div><div><small>Vaso · por peso</small><strong id="vaso">—</strong></div><div><small>HX711 (gramos) · D36 / D38</small><strong id="hx">—</strong></div></div>
+      <div class="safety"><div><small>Vaso · por peso</small><strong id="vaso">—</strong></div><div><small>HX711 (gramos) · D36 / D38</small><strong id="hx">—</strong></div></div>
     </section>
     <section class="panel weighing">
       <h2>Pesaje</h2>
@@ -50,7 +50,7 @@
       <div class="arm"><button class="primary" data-action="armar" id="armBtn">Habilitar actuadores (ARM)</button><small id="interlock">Esperando estado del firmware.</small></div>
       <div class="test"><h3>Transporte</h3><div class="form-line"><label>PWM <input type="number" id="speed" min="1" max="255" value="135"></label><button data-action="velocidad" class="secondary">Aplicar</button></div><div class="button-row"><button data-action="avance">← Estación 1</button><button data-action="inicio">Estación 5 →</button></div></div>
       <div class="test"><h3>Bomba de agua</h3><button data-action="bomba">Probar bomba · 6,4 s</button><small>Requiere vaso, HX711 y estación 5.</small></div>
-      <div class="test"><h3>Dosificación</h3><label>Conjunto <select id="channel"><option value="0">X · Chocolate</option><option value="1">Y · Vainilla</option><option value="2">Z · Leche</option></select></label>
+      <div class="test"><h3>Dosificación</h3><label>Conjunto <select id="channel"><option value="0">X · Chocolate</option><option value="1">Y · Vainilla</option><option value="2">Z · Fresa</option></select></label>
       <label>Sentido lógico <select id="direction"><option value="1">+ (DIR HIGH / IN1 HIGH)</option><option value="-1">− (DIR LOW / IN2 HIGH)</option></select></label>
       <div class="form-line"><label>PWM agitador<input type="number" id="agPwm" min="1" max="255" value="100"></label><label>Duración (s)<input type="number" id="duration" min="0.1" max="10" step="0.1" value="3"></label></div><button data-action="agitador">Probar agitador</button>
       <div class="form-line"><label>Pasos/vuelta<input type="number" id="spr" min="1" max="10000" value="200"></label><label>Vueltas<input type="number" id="revs" min="0.01" max="500" step="0.01" value="2"></label><label>Pasos/s<input type="number" id="pps" min="1" max="1000" value="200"></label></div><div class="button-row"><button data-action="tornillo">Probar tornillo</button><button class="secondary" data-action="cero">Poner contador a cero</button></div>

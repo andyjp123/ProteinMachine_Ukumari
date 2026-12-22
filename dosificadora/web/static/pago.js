@@ -8,7 +8,7 @@ const detail = document.getElementById('pay-detail');
     const response = await fetch('/api/estado');
     const state = await response.json();
     if (!state.pedido || state.pedido.token !== token) throw new Error('El pedido ya no está disponible.');
-    detail.textContent = state.pedido.nombre + ' · ' + (state.pedido.leche ? 'Con leche' : 'Sin leche') + ' · $' + (state.pedido.centavos / 100).toFixed(2);
+    detail.textContent = state.pedido.nombre + ' · ' + 'Con agua' + ' · $' + (state.pedido.centavos / 100).toFixed(2);
     if (state.pedido.pagado) { result.textContent = 'El pago de prueba ya fue confirmado. Vuelve a la máquina.'; return; }
     button.disabled = state.paso !== 'pago';
   } catch(e) { result.textContent = e.message; }

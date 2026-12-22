@@ -1,8 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const names = ["Chocolate", "Vainilla", "Leche"], axes = ["X","Y","Z"];
-const stations = ["Entrega","Leche","Vainilla","Chocolate","Agua"];
-const sensorNames = {carga:"Puerta de carga", entrega:"Puerta de entrega", vaso:"Vaso", hx:"HX711", ir1:"IR 1",ir2:"IR 2",ir3:"IR 3",ir4:"IR 4",ir5:"IR 5"};
+const names = ["Chocolate", "Vainilla", "Fresa"], axes = ["X","Y","Z"];
+const stations = ["Entrega","Fresa","Vainilla","Chocolate","Agua"];
+const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1",ir2:"IR 2",ir3:"IR 3",ir4:"IR 4",ir5:"IR 5"};
 const stage = ["Reposo","Agua","Viaje a polvo","Dosificación","Viaje a entrega","Recoger","Retorno","Transporte manual","Agua manual","Dosis manual","Fallo"];
 let token = "", last = null, timer = null, running = false, history = [], seenEvents = "";
 function put(id, value, css="") { const el=$(id); el.textContent=value; el.className=css; }
@@ -65,7 +65,7 @@ function render(d){
  put("connection", live ? (d.modo==="mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
  put("armed",e?(e.armado?"ARMADO":"DESARMADO")+" · "+stage[e.etapa]:"Sin datos","status "+(e?.armado?"on":""));
  for(let i=0;i<5;i++){ $("ir"+(i+1)).classList.toggle("detected",ir?.[i]===1);put("irval"+(i+1),ir?ir[i]?"LOW":"HIGH":"—");}
- mark("carga",s?.carga,"Cerrada","Abierta");mark("entrega",s?.entrega,"Cerrada","Abierta");mark("vaso",s?.hx?s.vaso:null,"Detectado","No detectado");mark("hx",s?.hx,"Lectura disponible","Sin lectura");
+ mark("vaso",s?.hx?s.vaso:null,"Detectado","No detectado");mark("hx",s?.hx,"Lectura disponible","Sin lectura");
  put("mass",d.masa?d.masa.instantanea.toFixed(2):"—");put("average",d.masa?d.masa.promedio.toFixed(2):"—");mark("tare",e?.tara,"Realizada","Pendiente");chart(d.masa?.instantanea??null);put("raw",w?.raw_valido?w.raw:"—");mark("calibrated",w?.calibrado,"Configurada","Pendiente");
  put("carriage",a?(a.carro_pwm?"PWM "+a.carro_pwm+" · sentido "+dir(a.carro_dir):"Detenido"):"—",a?.carro_pwm?"value on":"value");
  put("pump",a?(a.bomba?"Relé HIGH · ON":"Relé LOW · OFF"):"—",a?.bomba?"value on":"value");
@@ -77,10 +77,10 @@ function render(d){
  put("steps",a&&a.eje_canal>=0?axes[a.eje_canal]+" · "+a.pasos+" / "+a.objetivo:"—");
  put("turns",a&&a.eje_canal>=0?(a.pasos/a.spr).toFixed(3):"—");
  put("frequency",a?a.pps+" pasos/s":"—");
- const safe=live&&a?.verificado&&s?.carga&&s?.entrega&&ir.reduce((x,y)=>x+y,0)<=1;
+ const safe=live&&d.pruebas_habilitadas&&a?.verificado&&ir.reduce((x,y)=>x+y,0)<=1;
  const idle=live&&e?.etapa===0&&!e.banco&&!e.dosis;
  const armed=safe&&idle&&e.armado&&d.autorizado;
- put("interlock",!live?"Sin telemetría completa.":!a.verificado?"Pinout no verificado: solo diagnóstico.":!safe?"Puertas abiertas o conflicto de sensores.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
+ put("interlock",!live?"Sin telemetría completa.":!d.pruebas_habilitadas?"Solo diagnóstico físico: verifica pinout y protecciones fijas.":!a.verificado?"Pinout no verificado: solo diagnóstico.":!safe?"Conflicto de sensores IR.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
  for(const b of document.querySelectorAll("[data-action]")){
  const action=b.dataset.action;
  b.disabled=running||!live||(action==="armar"?!(safe&&!e.armado&&(idle||e.etapa===10)):["tara","calibrar"].includes(action)?!(idle&&!e.armado&&w.raw_valido&&!w.tarando&&!s.vaso&&(action!=="tara"||w.calibrado)):["velocidad","cero"].includes(action)?!idle:action==="bomba"?!(armed&&s.hx&&s.vaso&&ir[4]&&e.tara):!armed);
@@ -107,7 +107,7 @@ async function execute(action, data={}){
 $("stop").addEventListener("click",()=>execute("stop"));
 document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{
  const action=b.dataset.action;let d={};
- if(action==="armar"&&!confirm("¿Zona de movimiento despejada y puertas cerradas?"))return;
+ if(action==="armar"&&!confirm("¿Confirmas la inspección de las protecciones fijas y la zona de movimiento despejada?"))return;
  if(action==="tara"){if(!confirm("Confirma que la plataforma está completamente vacía."))return;d.confirmar=true;}
  if(action==="calibrar"){if(!confirm("¿Factor obtenido mediante calibración física? Se invalidará la tara anterior."))return;d.factor=num("factor");d.confirmar=true;}
  if(action==="velocidad")d.pwm=num("speed");

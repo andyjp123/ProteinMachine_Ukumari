@@ -8,7 +8,7 @@ from time import monotonic
 
 from .ciclo import AccionInvalida
 
-VERSION = "UKUMARI_MEGA_V1_GIW"
+VERSION = "UKUMARI_MEGA_V2_AGUA"
 ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
        "ag_dir", "eje_canal", "eje_activo", "eje_dir", "pasos", "objetivo", "spr", "pps")
 
@@ -85,8 +85,8 @@ class Telemetria:
                 v = [int(x) for x in resto.split(",")]
                 if tipo == "SENS" and len(v) == 5 and all(x in (0, 1) for x in v):
                     self.guardar("ir", v)
-                elif tipo == "SAFE" and len(v) == 4 and all(x in (0, 1) for x in v):
-                    self.guardar("seguridad", dict(zip(("carga", "entrega", "vaso", "hx"), v)))
+                elif tipo == "SAFE" and len(v) == 2 and all(x in (0, 1) for x in v):
+                    self.guardar("seguridad", dict(zip(("vaso", "hx"), v)))
                 elif tipo == "WEIGHT" and len(v) == 4 and all(v[i] in (0,1) for i in (0,2,3)) and -8388608 <= v[1] <= 8388607:
                     self.guardar("peso", dict(zip(("raw_valido","raw","calibrado","tarando"),v)))
                 elif tipo == "ACT" and len(v) == len(ACT):
@@ -177,7 +177,7 @@ class MegaAdmin:
             if ahora - self.ultimo >= .7:
                 self.enviar("STATUS" if self.t.ready else "HELLO")
                 self.ultimo = ahora
-            if sesion and vivo and self.autorizado and not self.reset and ahora - self.ping >= .5:
+            if sesion and vivo and self.t.estado()["act"]["verificado"] and self.autorizado and not self.reset and ahora - self.ping >= .5:
                 self.enviar("PING")
                 self.ping = ahora
         except (OSError, ValueError) as e:
@@ -189,7 +189,8 @@ class MegaAdmin:
         d = self.t.estado()
         if self.fallo:
             d.update({k: None for k in self.t.datos}, conectado=False)
-        return dict(d, modo="mega", autorizado=self.autorizado)
+        verificado = d["conectado"] and bool(d["act"]["verificado"])
+        return dict(d, modo="mega", autorizado=self.autorizado, pruebas_habilitadas=verificado)
 
     def accion(self, accion, datos):
         ordenes = comandos(accion, datos)
@@ -199,10 +200,13 @@ class MegaAdmin:
             d = self.estado()
             if not d["conectado"]:
                 raise AccionInvalida("Telemetría incompleta o antigua; revisa el firmware y la conexión.")
-            if accion not in ("tara", "calibrar", "cero", "velocidad", "armar") and not (d["estado"]["armado"] and self.autorizado):
-                raise AccionInvalida("Activa ARM explícitamente antes de una prueba.")
-            if accion == "armar" and (not d["act"]["verificado"] or not all(d["seguridad"][k] for k in ("carga","entrega"))):
-                raise AccionInvalida("ARM bloqueado: pinout sin verificar o puertas abiertas.")
+            if accion not in ("tara", "calibrar", "cero", "velocidad"):
+                if not d["pruebas_habilitadas"]:
+                    raise AccionInvalida("Pruebas físicas bloqueadas: pinout o protecciones fijas pendientes de validación.")
+                if sum(d["ir"]) > 1:
+                    raise AccionInvalida("Conflicto de sensores IR.")
+                if accion != "armar" and not (d["estado"]["armado"] and self.autorizado):
+                    raise AccionInvalida("Activa ARM explícitamente antes de una prueba.")
             if accion in ("tara","calibrar") and (d["estado"]["armado"] or not d["peso"]["raw_valido"] or d["seguridad"]["vaso"] or d["peso"]["tarando"]):
                 raise AccionInvalida("Desarma, revisa la celda de carga y retira el vaso.")
             if accion == "tara" and not d["peso"]["calibrado"]:
@@ -231,7 +235,7 @@ class VirtualAdmin:
         self.t = Telemetria(reloj)
         self.t.ready = True
         self.ir = [0,0,0,0,1]
-        self.seg = dict(carga=1, entrega=1, vaso=1, hx=1)
+        self.seg = dict(vaso=1, hx=1)
         self.e = dict(etapa=0, armado=0, banco=0, dosis=0, tara=1)
         self.a = dict(zip(ACT, (1,0,0,0,-1,0,0,-1,0,0,0,0,200,0)))
         self.masa = 105.0
@@ -253,7 +257,7 @@ class VirtualAdmin:
     def tick(self, sesion):
         ahora = self.reloj()
         if self.fin:
-            if not sesion or not (self.seg["carga"] and self.seg["entrega"]) or sum(self.ir)>1:
+            if not sesion or sum(self.ir)>1:
                 self.detener("ERROR: protección de seguridad virtual")
             elif self.a["bomba"] and not (self.seg["vaso"] and self.seg["hx"] and self.ir[4]):
                 self.detener("ERROR: vaso, HX711 o estación ausente")
@@ -272,7 +276,7 @@ class VirtualAdmin:
         self.t.guardar("masa", {"instantanea": self.masa*224/self.factor, "promedio": self.masa*224/self.factor})
 
     def estado(self):
-        return dict(self.t.estado(), modo="virtual", simulacion=dict(self.seg), autorizado=bool(self.e["armado"]))
+        return dict(self.t.estado(), modo="virtual", simulacion=dict(self.seg), autorizado=bool(self.e["armado"]), pruebas_habilitadas=True)
 
     def accion(self, accion, d):
         if accion == "simular":
@@ -295,8 +299,8 @@ class VirtualAdmin:
         if self.fin:
             raise AccionInvalida("Hay una prueba en curso.")
         if accion == "armar":
-            if not all(self.seg[k] for k in ("carga","entrega")) or sum(self.ir)>1:
-                raise AccionInvalida("Cierra las puertas y elimina conflictos IR.")
+            if sum(self.ir)>1:
+                raise AccionInvalida("Elimina conflictos IR antes de ARM.")
             self.e["armado"] = 1
         elif accion == "velocidad":
             self.pwm = d["pwm"]
@@ -313,7 +317,7 @@ class VirtualAdmin:
         elif accion == "cero":
             self.a.update(pasos=0, objetivo=0)
         else:
-            if not self.e["armado"] or not self.seg["carga"] or not self.seg["entrega"] or sum(self.ir)>1:
+            if not self.e["armado"] or sum(self.ir)>1:
                 raise AccionInvalida("Requiere ARM y condiciones seguras.")
             self.inicio = self.reloj()
             if accion == "bomba":

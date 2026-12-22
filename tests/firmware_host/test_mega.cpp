@@ -29,7 +29,7 @@ void expectOff(){
   for(byte i=0;i<3;i++){assert(pins[Pines::AG_IN1[i]]==LOW);assert(pins[Pines::AG_IN2[i]]==LOW);assert(pins[Pines::STEP[i]]==LOW);}
 }
 void prep(){
-  m.stop();pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
+  m.stop();
   hxReady=true;hxRaw=0;station(5);
   cmd("DOSIF CAL 100");cmd("DOSIF TARE EMPTY");advance(2300);
   assert(m.peso.tarado());assert(m.peso.estable());
@@ -67,22 +67,22 @@ int main(){
   add(Pines::ENABLE);add(Pines::BOMBA);assert(Pines::BOMBA==33);
   add(Pines::AG_PWM);assert(Pines::AG_PWM==44&&pwmPin(Pines::AG_PWM));
   add(Pines::CARRO_PWM);assert(pwmPin(Pines::CARRO_PWM));add(Pines::CARRO_IN1);add(Pines::CARRO_IN2);
-  add(Pines::HX_DT);add(Pines::HX_SCK);add(Pines::PUERTA_CARGA);add(Pines::PUERTA_ENTREGA);
+  add(Pines::HX_DT);add(Pines::HX_SCK);
   assert(Pines::CARRO_PWM==45&&Pines::CARRO_IN1==53&&Pines::CARRO_IN2==51);
   const byte expected1[]={49,43,39},expected2[]={47,41,37},expectedIR[]={23,25,27,29,31};
   for(byte i=0;i<3;i++){assert(Pines::AG_IN1[i]==expected1[i]);assert(Pines::AG_IN2[i]==expected2[i]);}
   for(byte i=0;i<5;i++)assert(Pines::IR[i]==expectedIR[i]);
   assert(Pines::HX_DT==36&&Pines::HX_SCK==38);
-  assert(Pines::PUERTA_CARGA==42&&Pines::PUERTA_ENTREGA==48);
+  assert(pinset.count(42)==0&&pinset.count(48)==0);
   std::cout<<"OK tabla shield; D8 y D44 compartidos intencionalmente\n";
   for(int &p:pins)p=HIGH;
-  pins[Pines::IR[4]]=LOW;pins[Pines::PUERTA_CARGA]=pins[Pines::PUERTA_ENTREGA]=LOW;
+  pins[Pines::IR[4]]=LOW;
   setup();expectOff();assert(!m.armado);
   if(!Pines::VERIFICADO){
     cmd("ARM");cmd("FORWARD");cmd("DOSIF SELECT 4");cmd("DOSIF XRUN 0 1 5 10 200");
     cmd("DOSIF TESTDC 2 100 1 500 200");cmd("DOSIF TESTSTEP 3 1 100 50 200");
     advance(300);assert(Serial.log.find("ACT:0,0,0,0")!=std::string::npos);
-    expectOff();assert(!m.armado);std::cout<<"OK pinout bloqueado por defecto\n";return 0;
+    expectOff();assert(!m.armado);std::cout<<"OK movimiento bloqueado si falta pinout o proteccion fija\n";return 0;
   }
   // Vigilar cada escritura: nunca PWM común activo con dos direcciones
   // seleccionadas ni con un par de direcciones distinto de los esperados.
@@ -110,10 +110,9 @@ int main(){
   assert(ag.canal==2&&pins[39]==HIGH&&pins[37]==LOW&&pwmPins[44]==175);
   ag.stop();expectOff();
   std::cout<<"OK D44 comun: seleccion X/Y/Z, inhibicion cruzada, pausa inversion, STOP\n";
-  // Puertas aún sin cablear: pull-up equivale a abiertas, ARM prohibido.
-  pins[Pines::PUERTA_CARGA]=HIGH;pins[Pines::PUERTA_ENTREGA]=HIGH;
-  cmd("ARM");assert(!m.armado);expectOff();
-  std::cout<<"OK puertas sin cablear bloquean armado\n";
+  // Los antiguos pines de puertas no se consultan ni se configuran.
+  assert(pinModeValues[42]==0&&pinModeValues[48]==0);
+  std::cout<<"OK sin entradas de puerta; doble validacion de configuracion\n";
   prep();
   // No hay perfil, no puede bombear ni iniciar pedido.
   cmd("RUN 4");assert(m.etapa==IDLE);expectOff();
@@ -132,32 +131,34 @@ int main(){
   std::cout<<"OK banco web: TESTDC/TESTSTEP atomicos, ACT/WEIGHT, STOP\n";
   for(byte i=0;i<3;i++)pulseCounts[Pines::STEP[i]]=0;
   config();cmd("RETURN_ON");
-  cmd("RUN 4 MILK");assert(m.etapa==AGUA);assert(pins[Pines::BOMBA]==HIGH);
+  cmd("RUN 4 MILK");assert(m.etapa==IDLE);expectOff(); // combinación retirada
+  cmd("RUN 4");assert(m.etapa==AGUA);assert(pins[Pines::BOMBA]==HIGH);
   hxRaw=36000;advance(6400);assert(m.etapa==MOV_POLVO);assert(pins[Pines::BOMBA]==LOW);
-  travel(4);assert(m.etapa==DOSIS);finishDosis(0,36000);
-  assert(m.etapa==MOV_POLVO&&m.actual==2);
-  long baseLeche=hxRaw;
-  travel(2);finishDosis(2,baseLeche);assert(m.etapa==MOV_ENTREGA);
+  travel(4);assert(m.etapa==DOSIS);finishDosis(0,36000);assert(m.etapa==MOV_ENTREGA);
   travel(1);assert(m.etapa==RECOGER);expectOff();
-  // No retorno con vaso, ni con puerta abierta, ni antes de abrir la puerta entrega.
+  // Sin retorno por tiempo: requiere retirar el vaso y masa baja estable.
   advance(500);assert(m.etapa==RECOGER);
-  pins[Pines::PUERTA_ENTREGA]=HIGH;hxRaw=0;advance(1300);assert(m.etapa==RECOGER);
-  pins[Pines::PUERTA_ENTREGA]=LOW;advance(20);assert(m.etapa==RETORNO);
+  hxRaw=0;advance(1300);assert(m.etapa==RETORNO);
   travel(5);assert(m.etapa==IDLE);expectOff();
-  assert(pulseCounts[Pines::STEP[0]]>0&&pulseCounts[Pines::STEP[2]]>0);
-  assert(pulseCounts[Pines::STEP[1]]==0);std::cout<<"OK chocolate + leche, referencia independiente, recoleccion y retorno\n";
+  assert(pulseCounts[Pines::STEP[0]]>0);
+  assert(pulseCounts[Pines::STEP[1]]==0&&pulseCounts[Pines::STEP[2]]==0);
+  std::cout<<"OK chocolate, solo agua, recoleccion y retorno\n";
 
-  // Vainilla por vueltas, sin leche.
+  // Vainilla y fresa como pedidos independientes por vueltas.
   prep();cmd("RETURN_OFF");cmd("RUN 3");assert(m.etapa==AGUA);
   hxRaw=36000;advance(6400);travel(3);finishDosis(1,36000);assert(m.etapa==MOV_ENTREGA);
   travel(1);assert(m.etapa==RECOGER);expectOff();assert(pulseCounts[Pines::STEP[1]]>0);
-  std::cout<<"OK vainilla por vueltas sin leche\n";
+  assert(pulseCounts[Pines::STEP[2]]==0);
+  prep();cmd("RUN 2");assert(m.etapa==AGUA);
+  hxRaw=36000;advance(6400);travel(2);finishDosis(2,36000);assert(m.etapa==MOV_ENTREGA);
+  travel(1);assert(m.etapa==RECOGER);expectOff();assert(pulseCounts[Pines::STEP[2]]>0);
+  std::cout<<"OK vainilla y fresa independientes, solo agua\n";
 
-  // Interbloqueo de puerta durante bombeo.
+  // Conflicto de sensores IR durante bombeo.
   prep();cmd("RUN 4");assert(m.etapa==AGUA);
-  pins[Pines::PUERTA_CARGA]=HIGH;tick();assert(m.etapa==FALLO);expectOff();
+  pins[Pines::IR[0]]=LOW;advance(20);assert(m.etapa==FALLO);expectOff();
   cmd("RUN 4");assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK puerta abierta y no rearme automatico\n";
+  std::cout<<"OK conflicto IR y no rearme automatico\n";
 
   // Watchdog y paro global en banco.
   prep();cmd("DOSIF SELECT 3");cmd("DOSIF XRUN 0 1 100 10 200");assert(m.banco.ocupado());

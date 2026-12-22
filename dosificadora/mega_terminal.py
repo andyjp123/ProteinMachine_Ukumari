@@ -1,4 +1,4 @@
-"""Terminal de puesta en marcha del firmware UKUMARI_MEGA_V1_GIW.
+"""Terminal de puesta en marcha del firmware UKUMARI_MEGA_V2_AGUA.
 No inicia ciclos, no calibra ni arma automáticamente.
 """
 import argparse
@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-FIRMWARE = "READY UKUMARI_MEGA_V1_GIW"
+FIRMWARE = "READY UKUMARI_MEGA_V2_AGUA"
 
 
 def main():
@@ -77,7 +77,7 @@ def main():
             latido = threading.Thread(target=pulso, daemon=True)
             latido.start()
             print("Conectado. No se arma automáticamente. Escribe STATUS, DOSIF RAW, STOP o salir.")
-            print("El firmware requiere verificar pinout, pesos y puertas antes de ARM.")
+            print("El firmware requiere verificar pinout, pesos y protecciones fijas antes de ARM.")
             try:
                 while not detener.is_set():
                     linea = input("MEGA> ").strip()

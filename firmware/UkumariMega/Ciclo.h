@@ -11,38 +11,38 @@ class Maquina {
   Sensores sensores;
   Banco banco;
   Etapa etapa=IDLE;
-  bool armado=false, retAuto=false, leche=false, lecheHecha=false, puertaAbiertaEntrega=false;
-  byte sabor=0,actual=0;
+  bool armado=false, retAuto=false;
+  byte actual=0;
   uint32_t desde=0,ping=0,ultimaTelem=0;
   float umbralVaso=100.0f,umbralVacio=20.0f;
   const uint32_t DURACION_AGUA=6400;
   void begin(){
     salida(Pines::BOMBA,LOW);carro.begin();dosis.begin();sensores.begin();peso.begin();
-    Serial.println(F("READY UKUMARI_MEGA_V1_GIW"));
-    if(!Pines::VERIFICADO)Serial.println(F("INFO PINOUT_NO_VERIFICADO: solo diagnostico"));
+    Serial.println(F("READY UKUMARI_MEGA_V2_AGUA"));
+    if(!Pines::VERIFICADO)Serial.println(F("INFO VERIFICACIONES_PENDIENTES: solo diagnostico"));
   }
   bool ocupada()const{return (etapa!=IDLE&&etapa!=FALLO)||banco.ocupado();}
   bool enMovimiento()const{return etapa!=IDLE&&etapa!=RECOGER&&etapa!=FALLO;}
   bool autoActivo()const{return etapa==AGUA||etapa==MOV_POLVO||etapa==DOSIS||etapa==MOV_ENTREGA;}
   bool esperaOperador()const{return etapa==RECOGER;}
   bool libre()const{return etapa==IDLE&&!peso.tarando()&&!banco.ocupado()&&!dosis.ocupada();}
-  bool listo()const{return armado&&libre()&&sensores.cerradas()&&sensores.cantidad()<=1&&(uint32_t)(millis()-ping)<=3000;}
+  bool listo()const{return Pines::VERIFICADO&&armado&&libre()&&sensores.cantidad()<=1&&(uint32_t)(millis()-ping)<=3000;}
   void heartbeat(){ping=millis();}
   void bombaOff(){digitalWrite(Pines::BOMBA,LOW);}
   void apagarTodo(){bombaOff();carro.stop();banco.stop(dosis);dosis.stop();}
   void stop(){apagarTodo();armado=false;etapa=IDLE;Serial.println(F("Sistema detenido manualmente (Motor y Bomba OFF)"));}
   void fallo(const __FlashStringHelper *razon){apagarTodo();armado=false;etapa=FALLO;Serial.print(F("ERROR: "));Serial.println(razon);}
   bool arm(){
-    if(!Pines::VERIFICADO||ocupada()||peso.tarando()||!sensores.cerradas()||sensores.cantidad()>1)return false;
+    if(!Pines::VERIFICADO||ocupada()||peso.tarando()||sensores.cantidad()>1)return false;
     apagarTodo();armado=true;etapa=IDLE;heartbeat();return true;
   }
   void cambiar(Etapa e){etapa=e;desde=millis();}
   bool presente()const{return peso.vaso(umbralVaso);}
-  bool iniciarPedido(byte estacion,bool conLeche){
-    if(!listo()||!sensores.en(5)||!peso.estable()||!presente()||(estacion!=4&&estacion!=3))return false;
+  bool iniciarPedido(byte estacion){
+    if(!listo()||!sensores.en(5)||!peso.estable()||!presente()||(estacion<2||estacion>4))return false;
     byte c=4-estacion;
-    if(!dosis.calibrada(c)||(conLeche&&!dosis.calibrada(2)))return false;
-    sabor=c;actual=c;leche=conLeche;lecheHecha=false;
+    if(!dosis.calibrada(c))return false;
+    actual=c;
     cambiar(AGUA);digitalWrite(Pines::BOMBA,HIGH);
     Serial.println(F("Iniciando en Estacion 5: Bomba de agua encendida (6.4s)..."));return true;
   }
@@ -69,9 +69,9 @@ class Maquina {
   }
   void tick(){
     sensores.tick();peso.tick();
-    // Entradas abiertas tienen prioridad sobre cualquier movimiento o dosificación.
-    if((enMovimiento()||banco.ocupado())&&(!sensores.cerradas()||sensores.cantidad()>1)){
-      fallo(F("PUERTA_ABIERTA_O_IR_CONFLICTO"));return;
+    // Un conflicto IR detiene cualquier movimiento o dosificación.
+    if((enMovimiento()||banco.ocupado())&&(!Pines::VERIFICADO||sensores.cantidad()>1)){
+      fallo(F("PROTECCION_NO_VALIDADA_O_IR_CONFLICTO"));return;
     }
     if((enMovimiento()||banco.ocupado())&&(uint32_t)(millis()-ping)>3000){
       fallo(F("WATCHDOG_SERIAL"));return;
@@ -103,19 +103,18 @@ class Maquina {
         if(!sensores.en(4-actual)){fallo(F("ESTACION_PERDIDA"));break;}
         if(dosis.fase==D_OK){
           dosis.stop();
-          if(leche&&!lecheHecha){lecheHecha=true;actual=2;Serial.println(F("Continuando hacia Estacion 2 (Leche)..."));iniciarViaje(2,MOV_POLVO);}
-          else{Serial.println(F("Continuando hacia Estacion 1 (Fin)..."));iniciarViaje(1,MOV_ENTREGA);}
+          Serial.println(F("Continuando hacia Estacion 1 (Fin)..."));iniciarViaje(1,MOV_ENTREGA);
         }break;
       case MOV_ENTREGA:
         if(carro.estado==C_LLEGADO){
-          puertaAbiertaEntrega=false;cambiar(RECOGER);
+          cambiar(RECOGER);
           Serial.println(F("LLEGADO A ESTACION 1 (Fin)"));Serial.println(F("PROCESO FINALIZADO EN ESTACION 1"));
         }break;
       case RECOGER:
         if(!sensores.en(1)){fallo(F("ESTACION_ENTREGA_PERDIDA"));break;}
-        // No retornar por tiempo: abrir puerta de entrega, retirar vaso y volver a cerrar.
-        if(!sensores.entregaCerrada())puertaAbiertaEntrega=true;
-        if(puertaAbiertaEntrega&&sensores.cerradas()&&peso.vacio(umbralVacio)){
+        // Solo retornar por masa baja estable; nunca por tiempo. Las guardas fijas
+        // deben impedir el acceso a los mecanismos aun en la zona de entrega.
+        if(Pines::VERIFICADO&&peso.vacio(umbralVacio)){
           if(retAuto){
             if(!armado||(uint32_t)(now-ping)>3000||!carro.mover(5,1,sensores)){fallo(F("RETORNO_NO_AUTORIZADO"));break;}
             cambiar(RETORNO);Serial.println(F("Regresando a Estacion 5..."));
@@ -141,7 +140,7 @@ class Maquina {
     if((uint32_t)(now-ultimaTelem)>=250){
       ultimaTelem=now;Serial.print(F("SENS:"));
       for(byte i=1;i<=5;i++){if(i>1)Serial.print(',');Serial.print(sensores.en(i)?1:0);}Serial.println();
-      Serial.print(F("SAFE:"));Serial.print(sensores.cargaCerrada()?1:0);Serial.print(',');Serial.print(sensores.entregaCerrada()?1:0);Serial.print(',');Serial.print(presente()?1:0);Serial.print(',');Serial.println(peso.fresh()?1:0);
+      Serial.print(F("SAFE:"));Serial.print(presente()?1:0);Serial.print(',');Serial.println(peso.fresh()?1:0);
       if(peso.fresh()){
         Serial.print(F("DOSIF MASS "));Serial.print(now);Serial.print(' ');Serial.print(peso.instant,4);Serial.print(' ');Serial.print(peso.promedio,4);Serial.print(' ');Serial.print(dosis.agitadores.pwmActual);Serial.print(' ');Serial.println(dosis.eje.activo?1:0);
       }
