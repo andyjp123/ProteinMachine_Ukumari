@@ -127,13 +127,12 @@ class MegaAdmin:
         self.serial = serial_factory(puerto, 115200, timeout=0, write_timeout=.2)
         self.t = Telemetria(reloj)
         self.buffer = b""
-        self.ultimo = -float("inf")
+        self.ultimo = self.reloj()
         self.ping = -float("inf")
         self.fallo = False
         self.online = False
         self.reset = False
         self.autorizado = self.arm_pendiente = False
-        self.enviar("STOP")
 
     def enviar(self, comando):
         if self.fallo:
@@ -174,8 +173,13 @@ class MegaAdmin:
                 self.enviar("STOP")
                 self.reset = True
             self.online = vivo
-            if ahora - self.ultimo >= .7:
-                self.enviar("STATUS" if self.t.ready else "HELLO")
+            espera = .7 if self.t.ready else 3.0
+            if ahora - self.ultimo >= espera:
+                if self.t.ready:
+                    self.enviar("STATUS")
+                else:
+                    self.enviar("STOP")
+                    self.enviar("HELLO")
                 self.ultimo = ahora
             if sesion and vivo and self.t.estado()["act"]["verificado"] and self.autorizado and not self.reset and ahora - self.ping >= .5:
                 self.enviar("PING")

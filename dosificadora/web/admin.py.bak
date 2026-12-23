@@ -1,0 +1,402 @@
+"""Telemetría y pruebas acotadas del Mega. Nunca inicia pedidos ni cobra."""
+from collections import deque
+from copy import deepcopy
+from hmac import compare_digest
+from math import isfinite
+from secrets import token_urlsafe
+from time import monotonic
+
+from .ciclo import AccionInvalida
+
+VERSION = "UKUMARI_MEGA_V2_AGUA"
+ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
+       "ag_dir", "eje_canal", "eje_activo", "eje_dir", "pasos", "objetivo", "spr", "pps")
+
+
+def entero(datos, clave, minimo, maximo):
+    valor = datos.get(clave)
+    if type(valor) is not int or not minimo <= valor <= maximo:
+        raise AccionInvalida(f"{clave}: valor entero entre {minimo} y {maximo}.")
+    return valor
+
+
+def comandos(accion, d):
+    """Lista cerrada: no se transmite texto arbitrario recibido del navegador."""
+    simples = {"armar": "ARM", "stop": "STOP", "inicio": "HOME", "avance": "FORWARD",
+               "retorno": "REVERSE", "bomba": "PUMP", "tara": "DOSIF TARE EMPTY",
+               "cero": "DOSIF XZERO"}
+    if not isinstance(accion, str):
+        raise AccionInvalida("Acción inválida.")
+    if accion in simples:
+        if accion == "tara" and d.get("confirmar") is not True:
+            raise AccionInvalida("Confirma que el carro está vacío.")
+        return [simples[accion]]
+    if accion == "calibrar":
+        f = d.get("factor")
+        if type(f) not in (int, float) or not .01 <= abs(f) <= 1000000 or d.get("confirmar") is not True:
+            raise AccionInvalida("Confirma un factor de calibración válido (magnitud 0.01–1000000).")
+        return [f"DOSIF CAL {f:.6f}"]
+    if accion == "velocidad":
+        return [f"SPEED {entero(d, 'pwm', 1, 255)}"]
+    if accion in ("agitador", "tornillo"):
+        c = entero(d, "canal", 0, 2)
+        sentido = entero(d, "sentido", -1, 1)
+        if sentido == 0:
+            raise AccionInvalida("Elige un sentido de giro.")
+        if accion == "agitador":
+            pwm = entero(d, "pwm", 1, 255)
+            ms = entero(d, "ms", 100, 10000)
+            orden = f"DOSIF TESTDC {4-c} {pwm} {sentido} {ms} 200"
+        else:
+            pasos = entero(d, "pasos", 1, 100000)
+            pps = entero(d, "pps", 1, 1000)
+            spr = entero(d, "spr", 1, 10000)
+            if pasos > 30 * pps:
+                raise AccionInvalida("Limita cada prueba de tornillo a 30 segundos.")
+            orden = f"DOSIF TESTSTEP {4-c} {sentido} {pasos} {pps} {spr}"
+        return [orden]
+    raise AccionInvalida("Acción no permitida.")
+
+
+class Telemetria:
+    def __init__(self, reloj=monotonic):
+        self.reloj = reloj
+        self.datos = {"ir": None, "seguridad": None, "masa": None, "estado": None, "act": None, "peso": None}
+        self.tiempos = {}
+        self.eventos = deque(maxlen=30)
+        self.ready = False
+
+    def evento(self, linea):
+        self.eventos.append(str(linea)[:200])
+
+    def guardar(self, grupo, valor):
+        self.datos[grupo] = valor
+        self.tiempos[grupo] = self.reloj()
+
+    def recibir(self, linea):
+        """Decodifica solo registros completos; descarta entradas no válidas."""
+        try:
+            if linea == "READY " + VERSION:
+                self.ready = True
+                self.evento(linea)
+                return "ready"
+            if linea.startswith(("SENS:", "SAFE:", "ACT:", "WEIGHT:")):
+                tipo, resto = linea.split(":", 1)
+                v = [int(x) for x in resto.split(",")]
+                if tipo == "SENS" and len(v) == 5 and all(x in (0, 1) for x in v):
+                    self.guardar("ir", v)
+                elif tipo == "SAFE" and len(v) == 2 and all(x in (0, 1) for x in v):
+                    self.guardar("seguridad", dict(zip(("vaso", "hx"), v)))
+                elif tipo == "WEIGHT" and len(v) == 4 and all(v[i] in (0,1) for i in (0,2,3)) and -8388608 <= v[1] <= 8388607:
+                    self.guardar("peso", dict(zip(("raw_valido","raw","calibrado","tarando"),v)))
+                elif tipo == "ACT" and len(v) == len(ACT):
+                    limites = [(0,1),(0,1),(0,255),(-1,1),(-1,2),(0,255),(-1,1),(-1,2),
+                               (0,1),(-1,1),(0,1000000),(0,1000000),(1,10000),(0,1000)]
+                    if all(a <= x <= b for x, (a,b) in zip(v, limites)):
+                        self.guardar("act", dict(zip(ACT, v)))
+            elif linea.startswith("STATE " + VERSION + " "):
+                v = [int(x) for x in linea.split()[2:]]
+                if len(v) == 5 and 0 <= v[0] <= 10 and all(x in (0,1) for x in v[1:]):
+                    self.guardar("estado", dict(zip(("etapa","armado","banco","dosis","tara"), v)))
+            elif linea.startswith("DOSIF MASS "):
+                v = [float(x) for x in linea.split()[3:5]]
+                if len(v) == 2 and all(isfinite(x) for x in v):
+                    self.guardar("masa", {"instantanea": v[0], "promedio": v[1]})
+            elif not linea.startswith(("PROFILE ", "DOSIF XCOUNT ", "PONG")):
+                self.evento(linea)
+        except (ValueError, OverflowError):
+            pass
+
+    def estado(self):
+        ahora = self.reloj()
+        d = {k: deepcopy(v) if ahora - self.tiempos.get(k, -float("inf")) < 2 else None
+             for k,v in self.datos.items()}
+        if not d["seguridad"] or not d["seguridad"]["hx"]:
+            d["masa"] = None
+        d["conectado"] = self.ready and all(d[k] is not None for k in ("ir","seguridad","estado","act","peso"))
+        d["eventos"] = list(self.eventos)
+        return d
+
+
+class MegaAdmin:
+    def __init__(self, puerto, reloj=monotonic, serial_factory=None):
+        if serial_factory is None:
+            from serial import Serial
+            serial_factory = Serial
+        self.reloj = reloj
+        self.serial = serial_factory(puerto, 115200, timeout=0, write_timeout=.2)
+        self.t = Telemetria(reloj)
+        self.buffer = b""
+        self.ultimo = -float("inf")
+        self.ping = -float("inf")
+        self.fallo = False
+        self.online = False
+        self.reset = False
+        self.autorizado = self.arm_pendiente = False
+        self.enviar("STOP")
+
+    def enviar(self, comando):
+        if self.fallo:
+            raise AccionInvalida("Conexión serial perdida. Reinicia el servidor después de revisar el Mega.")
+        try:
+            self.serial.write((comando + "\n").encode("ascii"))
+        except (OSError, ValueError) as e:
+            self.fallo = True
+            self.t.ready = False
+            self.t.evento("Error serial: " + str(e))
+            raise AccionInvalida("No se pudo escribir al Mega.") from e
+
+    def tick(self, sesion):
+        if self.fallo:
+            return
+        try:
+            self.buffer += self.serial.read(min(self.serial.in_waiting, 8192))
+            lineas = self.buffer.split(b"\n")
+            self.buffer = lineas.pop()[-512:]
+            for b in lineas:
+                if len(b) > 512:
+                    continue
+                linea = b.decode("ascii", "replace").strip()
+                if linea == "ARM OK" and self.arm_pendiente and sesion:
+                    self.autorizado = True
+                    self.arm_pendiente = False
+                elif linea.startswith("ERROR:") and self.arm_pendiente:
+                    self.arm_pendiente = False
+                if self.t.recibir(linea) == "ready":
+                    # Reinicio/handshake: jamás restaura la autorización anterior.
+                    self.autorizado = self.arm_pendiente = False
+                    self.enviar("STOP")
+                    self.reset = self.online
+            ahora = self.reloj()
+            vivo = self.t.estado()["conectado"]
+            if self.online and not vivo:
+                self.autorizado = self.arm_pendiente = False
+                self.enviar("STOP")
+                self.reset = True
+            self.online = vivo
+            if ahora - self.ultimo >= .7:
+                self.enviar("STATUS" if self.t.ready else "HELLO")
+                self.ultimo = ahora
+            if sesion and vivo and self.t.estado()["act"]["verificado"] and self.autorizado and not self.reset and ahora - self.ping >= .5:
+                self.enviar("PING")
+                self.ping = ahora
+        except (OSError, ValueError) as e:
+            self.fallo = True
+            self.t.ready = False
+            self.t.evento("Error serial: " + str(e))
+
+    def estado(self):
+        d = self.t.estado()
+        if self.fallo:
+            d.update({k: None for k in self.t.datos}, conectado=False)
+        verificado = d["conectado"] and bool(d["act"]["verificado"])
+        return dict(d, modo="mega", autorizado=self.autorizado, pruebas_habilitadas=verificado)
+
+    def accion(self, accion, datos):
+        ordenes = comandos(accion, datos)
+        if accion == "stop":
+            self.autorizado = self.arm_pendiente = False
+        if accion != "stop":
+            d = self.estado()
+            if not d["conectado"]:
+                raise AccionInvalida("Telemetría incompleta o antigua; revisa el firmware y la conexión.")
+            if accion not in ("tara", "calibrar", "cero", "velocidad"):
+                if not d["pruebas_habilitadas"]:
+                    raise AccionInvalida("Pruebas físicas bloqueadas: pinout o protecciones fijas pendientes de validación.")
+                if sum(d["ir"]) > 1:
+                    raise AccionInvalida("Conflicto de sensores IR.")
+                if accion != "armar" and not (d["estado"]["armado"] and self.autorizado):
+                    raise AccionInvalida("Activa ARM explícitamente antes de una prueba.")
+            if accion in ("tara","calibrar") and (d["estado"]["armado"] or not d["peso"]["raw_valido"] or d["seguridad"]["vaso"] or d["peso"]["tarando"]):
+                raise AccionInvalida("Desarma, revisa la celda de carga y retira el vaso.")
+            if accion == "tara" and not d["peso"]["calibrado"]:
+                raise AccionInvalida("Define primero el factor de calibración.")
+            if accion == "bomba" and not (d["ir"][4] and d["seguridad"]["vaso"] and d["seguridad"]["hx"] and d["estado"]["tara"]):
+                raise AccionInvalida("La bomba requiere estación 5, vaso y pesaje habilitado.")
+        for cmd in ordenes:
+            self.enviar(cmd)
+        if accion == "armar":
+            self.arm_pendiente = True
+        self.t.evento("Enviado: " + " / ".join(ordenes))
+
+    def cerrar(self):
+        try:
+            self.enviar("STOP")
+        except AccionInvalida:
+            pass
+        finally:
+            self.serial.close()
+
+
+class VirtualAdmin:
+    """Banco virtual separado del flujo de compra; valores claramente simulados."""
+    def __init__(self, reloj=monotonic):
+        self.reloj = reloj
+        self.t = Telemetria(reloj)
+        self.t.ready = True
+        self.ir = [0,0,0,0,1]
+        self.seg = dict(vaso=1, hx=1)
+        self.e = dict(etapa=0, armado=0, banco=0, dosis=0, tara=1)
+        self.a = dict(zip(ACT, (1,0,0,0,-1,0,0,-1,0,0,0,0,200,0)))
+        self.masa = 105.0
+        self.factor = 224.0
+        self.pwm = 135
+        self.inicio = self.fin = 0
+        self.destino = None
+        self.reset = False
+
+    def detener(self, mensaje="STOP: salidas desactivadas", desarmar=True):
+        self.a.update(bomba=0, carro_pwm=0, carro_dir=0, ag_canal=-1, ag_pwm=0, ag_dir=0, eje_activo=0, pps=0)
+        self.e.update(etapa=0,banco=0,dosis=0)
+        if desarmar:
+            self.e["armado"] = 0
+        self.fin = 0
+        self.destino = None
+        self.t.evento(mensaje)
+
+    def tick(self, sesion):
+        ahora = self.reloj()
+        if self.fin:
+            if not sesion or sum(self.ir)>1:
+                self.detener("ERROR: protección de seguridad virtual")
+            elif self.a["bomba"] and not (self.seg["vaso"] and self.seg["hx"] and self.ir[4]):
+                self.detener("ERROR: vaso, HX711 o estación ausente")
+            else:
+                if self.a["eje_activo"]:
+                    self.a["pasos"] = min(self.a["objetivo"], int((ahora-self.inicio)*self.a["pps"]))
+                if ahora >= self.fin:
+                    if self.destino is not None:
+                        self.ir = [int(i==self.destino) for i in range(5)]
+                    self.detener("Prueba virtual finalizada", False)
+        self.t.guardar("ir", self.ir)
+        self.t.guardar("seguridad", dict(self.seg, hx=int(self.seg["hx"] and self.e["tara"]), vaso=int(self.seg["vaso"] and self.seg["hx"] and self.e["tara"])))
+        self.t.guardar("estado", self.e)
+        self.t.guardar("act", self.a)
+        self.t.guardar("peso", {"raw_valido": self.seg["hx"], "raw": int(10000+224*self.masa), "calibrado": 1, "tarando": 0})
+        self.t.guardar("masa", {"instantanea": self.masa*224/self.factor, "promedio": self.masa*224/self.factor})
+
+    def estado(self):
+        return dict(self.t.estado(), modo="virtual", simulacion=dict(self.seg), autorizado=bool(self.e["armado"]), pruebas_habilitadas=True)
+
+    def accion(self, accion, d):
+        if accion == "simular":
+            sensor = d.get("sensor")
+            valor = entero(d, "valor", 0, 1)
+            if isinstance(sensor, str) and sensor in self.seg:
+                self.seg[sensor] = valor
+                if sensor == "vaso":
+                    self.masa = 105.0 if valor else 0.0
+            elif sensor in ("ir1","ir2","ir3","ir4","ir5"):
+                self.ir[int(sensor[-1])-1] = valor
+            else:
+                raise AccionInvalida("Sensor inválido.")
+            self.tick(True)
+            return
+        ordenes = comandos(accion, d)
+        if accion == "stop":
+            self.detener()
+            return
+        if self.fin:
+            raise AccionInvalida("Hay una prueba en curso.")
+        if accion == "armar":
+            if sum(self.ir)>1:
+                raise AccionInvalida("Elimina conflictos IR antes de ARM.")
+            self.e["armado"] = 1
+        elif accion == "velocidad":
+            self.pwm = d["pwm"]
+        elif accion == "calibrar":
+            if self.e["armado"] or self.seg["vaso"] or not self.seg["hx"]:
+                raise AccionInvalida("Desarma, retira el vaso y habilita HX711.")
+            self.factor = d["factor"]
+            self.e["tara"] = 0
+        elif accion == "tara":
+            if self.e["armado"] or self.seg["vaso"] or not self.seg["hx"]:
+                raise AccionInvalida("Retira el vaso y habilita HX711.")
+            self.e["tara"] = 1
+            self.masa = 0
+        elif accion == "cero":
+            self.a.update(pasos=0, objetivo=0)
+        else:
+            if not self.e["armado"] or sum(self.ir)>1:
+                raise AccionInvalida("Requiere ARM y condiciones seguras.")
+            self.inicio = self.reloj()
+            if accion == "bomba":
+                if not (self.ir[4] and self.seg["vaso"] and self.seg["hx"] and self.e["tara"]):
+                    raise AccionInvalida("La bomba requiere estación 5 y vaso detectado por HX711.")
+                self.a["bomba"] = 1
+                self.e["etapa"] = 8
+                self.fin = self.inicio + 6.4
+            elif accion in ("inicio", "avance", "retorno"):
+                self.destino = 0 if accion == "avance" else 4
+                if not self.ir[self.destino]:
+                    self.ir = [0]*5
+                    self.a.update(carro_pwm=self.pwm, carro_dir=-1 if self.destino==0 else 1)
+                    self.e["etapa"] = 7
+                    self.fin = self.inicio + 3
+                else:
+                    self.destino = None
+            elif accion == "agitador":
+                self.a.update(ag_canal=d["canal"], ag_pwm=d["pwm"], ag_dir=d["sentido"])
+                self.e["banco"] = 1
+                self.fin = self.inicio + d["ms"]/1000
+            elif accion == "tornillo":
+                self.a.update(eje_canal=d["canal"], eje_activo=1, eje_dir=d["sentido"],
+                              pasos=0, objetivo=d["pasos"], spr=d["spr"], pps=d["pps"])
+                self.e["banco"] = 1
+                self.fin = self.inicio + d["pasos"]/d["pps"]
+        self.t.evento("Virtual: " + " / ".join(ordenes))
+        self.tick(True)
+
+    def cerrar(self):
+        self.detener()
+
+
+class SesionAdmin:
+    """Una única sesión de operador con caducidad por ausencia de sondeo."""
+    def __init__(self, dispositivo, pin, reloj=monotonic):
+        self.dispositivo = dispositivo
+        self.pin = pin
+        self.reloj = reloj
+        self.token = None
+        self.ultima = self.bloqueo = 0
+        self.fallos = 0
+
+    def login(self, pin):
+        if self.token:
+            raise AccionInvalida("Ya hay un operador conectado.")
+        if self.reloj() < self.bloqueo:
+            raise AccionInvalida("Demasiados intentos; espera 30 segundos.")
+        if not isinstance(pin, str) or not compare_digest(pin.encode(), self.pin.encode()):
+            self.fallos += 1
+            if self.fallos >= 5:
+                self.bloqueo = self.reloj() + 30
+                self.fallos = 0
+            raise AccionInvalida("PIN incorrecto.")
+        self.fallos = 0
+        self.token = token_urlsafe(32)
+        self.ultima = self.reloj()
+        return self.token
+
+    def autenticar(self, token):
+        if not self.token or not isinstance(token, str) or not compare_digest(token.encode(), self.token.encode()):
+            return False
+        if self.reloj()-self.ultima >= 3:
+            self.salir()
+            return False
+        self.ultima = self.reloj()
+        return True
+
+    def salir(self):
+        self.token = None
+        try:
+            self.dispositivo.accion("stop", {})
+        except AccionInvalida:
+            pass
+
+    def tick(self):
+        if self.token and self.reloj()-self.ultima >= 3:
+            self.salir()
+        self.dispositivo.tick(bool(self.token))
+        if self.dispositivo.reset or (self.token and getattr(self.dispositivo, "fallo", False)):
+            self.salir()
+            self.dispositivo.reset = False

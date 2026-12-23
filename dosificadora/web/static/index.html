@@ -14,11 +14,20 @@
   <header class="top">
     <div class="brand"><img src="/static/assets/bear.webp" alt=""><div><strong>UKUMARI</strong><small>BEAR AND PROUD</small></div></div>
     <nav id="steps" aria-label="Progreso del pedido"></nav>
-    <div class="demo"><span class="dot"></span> DEMOSTRACIÓN</div>
+    <div class="demo" id="mode-badge"><span class="dot"></span> <span id="mode-label">DEMOSTRACIÓN</span></div>
   </header>
-  <main id="screen" aria-live="polite"><div class="loading">Conectando con la máquina virtual…</div></main>
+  <main id="screen" aria-live="polite"><div class="loading">Conectando con la estación…</div></main>
   <div id="notice" class="notice" role="alert" hidden></div>
-  <footer><span><span class="dot" id="connection"></span> <span id="connection-label">Máquina virtual</span></span><span>Sin cargos reales · Sin Arduino físico</span><a href="/admin" class="link">Administrador</a><button id="full" class="link" type="button" title="Pantalla completa">Pantalla completa <span>⛶</span></button></footer>
+  <footer>
+    <span><span class="dot" id="connection"></span> <span id="connection-label">Conectando…</span></span>
+    <span id="mode-footer">Sin cargos reales · Sin Arduino físico</span>
+    <span style="display:flex;gap:14px;align-items:center">
+      <button id="test-pump" class="link" type="button" hidden>Probar bomba</button>
+      <button id="home-btn" class="link" type="button" hidden>HOME</button>
+      <a href="/admin" class="link">Administrador</a>
+      <button id="full" class="link" type="button" title="Pantalla completa">Pantalla completa <span>⛶</span></button>
+    </span>
+  </footer>
 </div>
 </body>
 </html>

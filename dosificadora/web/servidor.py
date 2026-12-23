@@ -1,37 +1,108 @@
-"""Servidor HTTP local, sin Flask ni dependencia de conexión externa."""
+"""Servidor HTTP local, sin Flask; soporta demo, admin Mega V2 y Mega V2 unificado con Stripe."""
+from io import BytesIO
+import getpass
 import json
 import mimetypes
 import os
-import getpass
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread, Timer, RLock
-from urllib.parse import urlsplit
+from threading import Event, RLock, Thread, Timer
+from urllib.parse import parse_qs, urlsplit
 
+from ..pagos import StripeCheckout, clave_stripe
+from .admin import MegaAdmin, SesionAdmin, VirtualAdmin
 from .ciclo import AccionInvalida, CicloWeb
-from .admin import MegaAdmin, VirtualAdmin, SesionAdmin
 
 STATIC = Path(__file__).with_name("static")
+
+
+def _generar_qr(url: str) -> tuple[bytes, str]:
+    import qrcode
+
+    qr = qrcode.QRCode(
+        box_size=8,
+        border=2,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    buf = BytesIO()
+    try:
+        img = qr.make_image(fill_color="black", back_color="white")
+        img.save(buf, format="PNG")
+        return buf.getvalue(), "image/png"
+    except Exception:
+        from qrcode.image.svg import SvgPathImage
+
+        buf = BytesIO()
+        img = qr.make_image(image_factory=SvgPathImage)
+        img.save(buf)
+        return buf.getvalue(), "image/svg+xml"
 
 
 class ServidorWeb(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, direccion, puerto_mega=None, pin="123", dispositivo=None):
-        if puerto_mega and direccion[0] != "127.0.0.1":
-            raise ValueError("El banco Mega solo admite 127.0.0.1.")
-        self.real = bool(puerto_mega)
+    def __init__(
+        self,
+        direccion,
+        puerto_mega=None,
+        pin="123",
+        dispositivo=None,
+        *,
+        arduino_virtual=True,
+        mega_unificado=False,
+    ):
+        if (puerto_mega or mega_unificado) and direccion[0] != "127.0.0.1":
+            raise ValueError("El modo Mega solo admite 127.0.0.1.")
+        if mega_unificado and not (puerto_mega or dispositivo):
+            raise ValueError("El modo unificado requiere un puerto Mega.")
+        self.mega_unificado = bool(mega_unificado)
+        self.real = bool(puerto_mega) and not self.mega_unificado
         self.lock = RLock()
-        self.ciclo = None if self.real else CicloWeb()
-        super().__init__(direccion, Manejador)
+        self.ciclo = None
+
+        mega_disp = None
+        if self.mega_unificado:
+            from .ciclo_mega import CicloMega
+
+            mega_disp = dispositivo or MegaAdmin(puerto_mega)
+            try:
+                checkout = StripeCheckout(arduino_virtual=False)
+                stripe_modo = "real" if clave_stripe().startswith(("sk_live_", "rk_live_")) else "prueba"
+                self.ciclo = CicloMega(mega_disp, checkout, stripe_modo=stripe_modo)
+            except Exception:
+                mega_disp.cerrar()
+                raise
+        elif not self.real:
+            if arduino_virtual:
+                self.ciclo = CicloWeb()
+            else:
+                raise ValueError(
+                    "En la versión V2 solo se admite --arduino-virtual o UkumariMega (--mega-admin / --mega-unificado)."
+                )
+
         try:
-            dispositivo = dispositivo or (MegaAdmin(puerto_mega) if self.real else VirtualAdmin())
-            self.admin = SesionAdmin(dispositivo, pin)
+            super().__init__(direccion, Manejador)
+        except Exception:
+            if self.ciclo:
+                self.ciclo.cerrar()
+            if mega_disp:
+                mega_disp.cerrar()
+            raise
+        try:
+            if self.mega_unificado:
+                disp = mega_disp
+            else:
+                disp = dispositivo or (MegaAdmin(puerto_mega) if self.real else VirtualAdmin())
+            self.admin = SesionAdmin(disp, pin)
         except Exception:
             super().server_close()
             if self.ciclo:
                 self.ciclo.cerrar()
+            if mega_disp:
+                mega_disp.cerrar()
             raise
         self._detenido = Event()
         self._hilo = Thread(target=self._avance, daemon=True)
@@ -40,17 +111,22 @@ class ServidorWeb(ThreadingHTTPServer):
     def _avance(self):
         while not self._detenido.wait(.1):
             with self.lock:
+                if self.mega_unificado and not self.admin.token and self.ciclo.necesita_heartbeat():
+                    tiene_act = self.admin.dispositivo.estado().get("act") is not None
+                    self.admin.dispositivo.tick(tiene_act)
+                else:
+                    self.admin.tick()
                 if self.ciclo:
                     self.ciclo.tick()
-                self.admin.tick()
 
     def server_close(self):
         self._detenido.set()
         if hasattr(self, "_hilo"):
             self._hilo.join()
-        self.admin.dispositivo.cerrar()
         if self.ciclo:
             self.ciclo.cerrar()
+        if hasattr(self, "admin"):
+            self.admin.dispositivo.cerrar()
         super().server_close()
 
 
@@ -72,15 +148,18 @@ class Manejador(BaseHTTPRequestHandler):
         return self.headers.get("Authorization", "").removeprefix("Bearer ")
 
     def _origen(self):
-        # En modo real no se acepta DNS rebinding ni origen foráneo.
         host = self.headers.get("Host", "")
-        if self.server.real and host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
+        if (self.server.real or self.server.mega_unificado) and host not in (
+            f"127.0.0.1:{self.server.server_port}",
+            f"localhost:{self.server.server_port}",
+        ):
             return False
         origen = self.headers.get("Origin")
         return not origen or (urlsplit(origen).scheme == "http" and urlsplit(origen).netloc == host)
 
     def do_GET(self):
-        ruta = urlsplit(self.path).path
+        partes = urlsplit(self.path)
+        ruta = partes.path
         if not self._origen():
             return self._json({"error": "Origen no permitido."}, 403)
         if ruta == "/api/admin/estado":
@@ -94,10 +173,48 @@ class Manejador(BaseHTTPRequestHandler):
                 if self.server.real or self.server.admin.token:
                     return self._json({"error": "Modo administrador activo."}, 409)
                 return self._json(self.server.ciclo.estado())
+        if ruta == "/api/qr":
+            token = parse_qs(partes.query).get("token", [""])[0]
+            with self.server.lock:
+                if self.server.real or self.server.admin.token:
+                    return self._json({"error": "Modo administrador activo."}, 409)
+                if not hasattr(self.server.ciclo, "qr_url_para"):
+                    return self._json({"error": "QR no disponible."}, 404)
+                url = self.server.ciclo.qr_url_para(token)
+            if not url:
+                return self._json({"error": "QR no disponible."}, 404)
+            try:
+                contenido, tipo = _generar_qr(url)
+            except Exception as error:
+                print(f"[QR] No se pudo generar el QR: {error}", flush=True)
+                return self._json({"error": "No se pudo generar el QR."}, 500)
+            return self._respuesta(contenido, tipo)
+        if ruta == "/abrir-pago":
+            token = parse_qs(partes.query).get("token", [""])[0]
+            with self.server.lock:
+                if (
+                    self.server.real
+                    or self.server.admin.token
+                    or not getattr(self.server.ciclo, "usar_stripe", False)
+                    or getattr(self.server.ciclo, "stripe_modo", "") != "prueba"
+                ):
+                    return self._json({"error": "Ruta no disponible."}, 404)
+                url = self.server.ciclo.qr_url_para(token)
+            if not url:
+                return self._json({"error": "Enlace de pago no disponible."}, 404)
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if ruta == "/admin" or (ruta == "/" and self.server.real):
             archivo = STATIC / "admin.html"
-        elif (ruta == "/" or ruta == "/demo-pago") and not self.server.real:
-            archivo = STATIC / ("index.html" if ruta == "/" else "pago.html")
+        elif ruta == "/demo-pago":
+            if self.server.real or getattr(self.server.ciclo, "usar_stripe", False):
+                return self._json({"error": "Ruta no disponible."}, 404)
+            archivo = STATIC / "pago.html"
+        elif ruta == "/" and not self.server.real:
+            archivo = STATIC / "index.html"
         elif ruta.startswith("/static/"):
             archivo = (STATIC / ruta.removeprefix("/static/")).resolve()
             if not archivo.is_relative_to(STATIC.resolve()):
@@ -115,7 +232,6 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json({"error": "Ruta no disponible."}, 404)
         if self.headers.get_content_type() != "application/json":
             return self._json({"error": "Se requiere JSON."}, 415)
-        # La demo no acepta solicitudes mutantes de otros orígenes web.
         if not self._origen():
             return self._json({"error": "Origen no permitido."}, 403)
         try:
@@ -129,13 +245,21 @@ class Manejador(BaseHTTPRequestHandler):
                 admin = self.server.admin
                 if ruta == "/api/admin/login":
                     if self.server.ciclo and self.server.ciclo.estado()["paso"] != "inicio":
-                        raise AccionInvalida("Termina el pedido de demostración antes de entrar al administrador.")
+                        raise AccionInvalida("Termina el pedido antes de entrar al administrador.")
                     estado = {"token": admin.login(datos.get("pin"))}
                 elif ruta.startswith("/api/admin/"):
                     if not admin.autenticar(self._token()):
                         return self._json({"error": "Sesión no válida."}, 401)
                     if ruta.endswith("/salir"):
                         admin.salir()
+                        if self.server.mega_unificado:
+                            admin.dispositivo.autorizado = False
+                            admin.dispositivo.arm_pendiente = False
+                            if not admin.dispositivo.fallo:
+                                try:
+                                    admin.dispositivo.enviar("STOP")
+                                except (AccionInvalida, OSError, ValueError):
+                                    pass
                         estado = {"ok": True}
                     else:
                         admin.dispositivo.accion(datos.get("accion"), datos)
@@ -149,14 +273,20 @@ class Manejador(BaseHTTPRequestHandler):
         return self._json(estado)
 
     def log_message(self, formato, *args):
-        # El sondeo de estado no llena la consola del operador.
         if self.command == "POST":
             super().log_message(formato, *args)
 
 
-def main(host="127.0.0.1", port=8765, abrir=True, puerto_mega=None):
+def main(
+    host="127.0.0.1",
+    port=8765,
+    abrir=True,
+    arduino_virtual=True,
+    puerto_mega=None,
+    mega_unificado=False,
+):
     pin = os.getenv("UKUMARI_ADMIN_PIN", "").strip()
-    if puerto_mega:
+    if puerto_mega or mega_unificado:
         if host != "127.0.0.1":
             print("El modo Mega es exclusivamente local (127.0.0.1).")
             return 1
@@ -166,13 +296,36 @@ def main(host="127.0.0.1", port=8765, abrir=True, puerto_mega=None):
             print("Define un PIN distinto del de demostración, de al menos 4 caracteres.")
             return 1
     try:
-        servidor = ServidorWeb((host, port), puerto_mega, pin or "123")
-    except (OSError, ValueError, ImportError) as error:
-        print(f"No se pudo iniciar el servidor local: {error}. Prueba otro --port.")
+        servidor = ServidorWeb(
+            (host, port),
+            puerto_mega,
+            pin or "123",
+            arduino_virtual=arduino_virtual,
+            mega_unificado=mega_unificado,
+        )
+    except (OSError, RuntimeError, ValueError, ImportError) as error:
+        print(f"No se pudo iniciar el servidor web:\n{error}")
         return 1
     url = f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{servidor.server_port}"
-    modo = "ADMINISTRADOR MEGA (sin pedidos ni cobros)" if puerto_mega else "MODO DEMOSTRACIÓN (sin hardware ni cobros)"
-    print(f"UKUMARI | {modo}\n{url}\nAdministrador: {url}/admin\nCtrl+C para cerrar.")
+    if mega_unificado:
+        modo = "COBRO REAL" if servidor.ciclo.stripe_modo == "real" else "STRIPE MODO PRUEBA"
+        print(
+            f"UKUMARI | MEGA V2 UNIFICADO ({puerto_mega}) + {modo} + /admin REAL\n"
+            f"Ventas: {url}\nAdministrador real: {url}/admin\nCtrl+C para cerrar.",
+            flush=True,
+        )
+    elif puerto_mega:
+        print(
+            f"UKUMARI | ADMINISTRADOR MEGA V2 ({puerto_mega}) (sin pedidos ni cobros)\n"
+            f"{url}\nAdministrador: {url}/admin\nCtrl+C para cerrar.",
+            flush=True,
+        )
+    else:
+        print(
+            f"UKUMARI | MODO DEMOSTRACIÓN (sin hardware ni cobros)\n"
+            f"{url}\nAdministrador: {url}/admin\nCtrl+C para cerrar.",
+            flush=True,
+        )
     if abrir:
         temporizador = Timer(.4, lambda: webbrowser.open(url))
         temporizador.daemon = True
