@@ -88,12 +88,14 @@ function renderTemperatura(datos){
  const estados={
   esperando:"Esperando lectura",sin_bus:"Bus 1-Wire no disponible",
   sin_sensor:"Sensor no detectado",desconectado:"Desconectado",
+  sin_asignar:"Asignar ROM en terminal",bus_compartido:"Revisar: mismo bus",
+  error_bus_no_identificado:"Bus no identificado",
   error_lectura:"Error de lectura",error_CRC:"CRC no válido",
   error_formato:"Respuesta inválida",error_rango:"Fuera de rango",
   sin_actualizar:"Lectura caducada",error_configuracion:"Revisar ID configurado",
   deshabilitado:"Sin hardware (demo)"
  };
- put("tempSource",datos?.origen==="deshabilitado"?"Modo demostración":"Raspberry Pi · 1-Wire");
+ put("tempSource",datos?.origen==="deshabilitado"?"Modo demostración":"Raspberry Pi · 2 buses 1-Wire");
  for(let i=1;i<=2;i++){
   const sensor=datos?.sensores?.[i-1];
   const ok=sensor?.estado==="ok"&&Number.isFinite(sensor.temperatura_c);

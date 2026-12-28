@@ -70,66 +70,90 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - El HX711 del montaje actual utiliza DT D38 y SCK D40. La rotulación del administrador refleja estos pines.
 
 
-## Temperatura desde la Raspberry Pi 4 (1-Wire)
+## Temperatura desde la Raspberry Pi 4 (dos buses 1-Wire)
 
-El administrador de `--mega-admin` y `--mega-unificado` muestra dos lecturas
-DS18B20 en °C, independientes del Mega. No hay control térmico, alarmas de
-seguridad ni valores ficticios: la demo muestra los sensores como deshabilitados.
-El módulo `dosificadora/temperatura.py` consulta `/sys/bus/w1/devices/28-*/w1_slave`
-en un hilo propio; nunca accede al hardware desde el sondeo HTTP del administrador
-ni desde el bucle de control de actuadores. La lectura se realiza sucesivamente
-para cada sensor, con una pausa de 0,5 s entre ciclos (el tiempo de conversión
-depende de la resolución del DS18B20). Una trama con CRC incorrecto, un sensor
-ausente o una lectura sin actualizar en 6 s se muestra sin valor.
+El administrador de `--mega-admin` y `--mega-unificado` muestra dos DS18B20
+en °C. Cada sonda dispone de un bus y un hilo de lectura independientes,
+sin órdenes al Arduino ni acceso a hardware desde el sondeo HTTP.
+Una lectura con CRC incorrecto, desconectada o caducada (6 s) queda sin valor.
+La temperatura es informativa, no controla calentadores ni constituye una
+alarma de seguridad. En la demo no se simulan temperaturas.
 
-### Cableado y habilitación de 1-Wire
+### Cableado
 
-Con Raspberry Pi apagada, si son DS18B20 de tres cables, conecta VCC a 3V3,
-GND a GND y DQ de ambos sensores al GPIO BCM4 (pin físico 7). En la placa
-HCDC HD040 de borneras corresponde a IO4. Utiliza una resistencia de 4,7 kΩ
-entre DQ y 3V3, compartida por los sensores si el bus no incluye ya una
-resistencia. Verifica las etiquetas/pinout de tus sensores y que GPIO4 esté libre.
-No conectes ninguna señal de 5 V a un GPIO. Los LED de la placa pueden afectar
-al bus; comprueba la estabilidad física de las lecturas, y en caso de error
-prueba un acceso directo al GPIO sin la extensión.
+Con Raspberry Pi apagada y los actuadores desenergizados:
 
-1. Ejecuta `sudo raspi-config`, selecciona **Interface Options → 1-Wire** y
-   habilita la interfaz. Reinicia con `sudo reboot` (máquina desenergizada).
-2. Comprueba que existan uno o dos directorios de sensores:
+| DS18B20 | VCC | GND | DQ | Resistencia |
+| --- | --- | --- | --- | --- |
+| Sensor 1 | 3V3 | GND | IO4 (BCM4, pin físico 7) | 4,7 kΩ de IO4 a 3V3 |
+| Sensor 2 | 3V3 | GND | IO17 (BCM17, pin físico 11) | 4,7 kΩ de IO17 a 3V3 |
 
-   ```sh
-   ls /sys/bus/w1/devices/
-   cat /sys/bus/w1/devices/28-*/w1_slave
-   ```
+Comparte alimentación y tierra, pero no unas las dos líneas DQ. Cada bus
+requiere su propia resistencia de pull-up (si el módulo no la incorpora).
+Verifica los datos del sensor, los pines disponibles y no conectes 5 V a los
+GPIO. Los LED del adaptador HCDC HD040 pueden afectar a las señales; si las
+lecturas no son fiables, prueba los GPIO directamente sin esa extensión.
 
-   Espera CRC `YES` y un valor `t=` en milésimas de grado; por ejemplo
-   `t=23125` corresponde a 23,125 °C. El prefijo `28-` identifica DS18B20.
-3. Puedes verificar las temperaturas sin iniciar el servidor ni acceder al Mega:
+### Configuración del sistema operativo
 
-   ```sh
-   python -m dosificadora.temperatura
-   ```
+Edita `sudo nano /boot/firmware/config.txt` (en instalaciones antiguas,
+`sudo nano /boot/config.txt`). En la sección `[all]`, configura únicamente
+estas dos instancias de 1-Wire; sustituye cualquier línea previa
+`dtoverlay=w1-gpio` o activación duplicada como `dtparam=onewire=on`:
 
-4. Inicia el administrador web del Mega de forma habitual y consulta
-   la sección **Temperatura**, debajo de los sensores de posición.
-
-La asignación automática toma las ROM detectadas en orden ascendente y conserva
-el número de cada sensor durante la sesión. Para garantizar la identidad física
-aunque falte uno al reiniciar, puedes fijar los identificadores antes de arrancar
-el servidor (sustituye los siguientes ejemplos por las ROM reales):
-
-```sh
-export UKUMARI_TEMP_SENSOR_1=28-000000000001
-export UKUMARI_TEMP_SENSOR_2=28-000000000002
-python -m dosificadora --web --mega-admin /dev/ttyUSB0
+```
+dtoverlay=w1-gpio,gpiopin=4
+dtoverlay=w1-gpio,gpiopin=17
 ```
 
-Para identificar cada ROM, conecta los sensores de uno en uno, apagando la
-Raspberry antes de cambiar las conexiones, y consulta el directorio 1-Wire.
-Ajusta el puerto USB del Mega según corresponda. Sin identificadores explícitos,
-si solo uno está conectado al iniciar, se asignará al primer hueco disponible;
-no utilices esa numeración para distinguir ubicaciones físicas permanentes.
-No se modifican los pines del Arduino ni se requiere recompilar su firmware.
+Guarda y reinicia con `sudo reboot`, manteniendo la máquina desenergizada.
+Comprueba los dos masters y los dos DS18B20:
+
+```sh
+ls -l /sys/bus/w1/devices/
+cat /sys/bus/w1/devices/28-*/w1_slave
+```
+
+La respuesta debe contener CRC `YES` y un valor `t=` en milésimas de grado.
+El número de `w1_bus_masterN` no garantiza qué GPIO corresponde a cada master.
+
+### Identificación física (una vez, o al reemplazar una sonda)
+
+Desde el proyecto y con el ambiente virtual activo:
+
+```sh
+python -m dosificadora.temperatura --listar
+```
+
+Identifica qué ROM corresponde a IO4 y cuál a IO17 calentando suavemente
+una sonda con la mano y repitiendo la consulta. Si no es concluyente, identifica
+las ROM con una sonda conectada a la vez, apagando la Raspberry antes de
+cambiar el cableado. Con ambas conectadas, guarda las ROM reales en este orden
+(los números siguientes son solo ejemplos):
+
+```sh
+python -m dosificadora.temperatura --asignar 28-000000000001 28-000000000002
+```
+
+El primer identificador corresponde a IO4 y el segundo a IO17. La utilidad
+comprueba que sean dos sondas detectadas en masters distintos y guarda la
+asignación en `~/.config/ukumari/temperatura.json` (o en XDG_CONFIG_HOME).
+El programa no deduce automáticamente el GPIO por el ID de master: conserva
+las etiquetas físicas establecidas. Si se intercambian los cables o se
+reemplaza un sensor, repite la identificación. Las variables de entorno
+`UKUMARI_TEMP_SENSOR_1` y `UKUMARI_TEMP_SENSOR_2`, si se definieron, siguen
+teniendo prioridad; elimínalas con `unset` si deben usarse los IDs guardados.
+
+Comprueba las dos temperaturas sin iniciar el administrador:
+
+```sh
+python -m dosificadora.temperatura
+```
+
+Después inicia el modo administrador habitual. Las tarjetas Sensor 1 · IO4
+y Sensor 2 · IO17 conservan su identidad aunque se desconecte una sonda.
+Si ambos sensores quedan por error en el mismo bus, se informa del problema.
+No se requieren cambios en el firmware del Arduino Mega.
 
 ## Recorrido del cliente
 

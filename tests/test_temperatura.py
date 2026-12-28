@@ -9,7 +9,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from dosificadora.temperatura import MonitorTemperatura, convertir_w1_slave
+from dosificadora.temperatura import (MonitorTemperatura, convertir_w1_slave,
+                                      guardar_asignacion, cargar_ids, bus_de_sensor)
 from dosificadora.web.servidor import ServidorWeb
 
 ID1 = "28-000000000001"
@@ -29,13 +30,19 @@ class TemperaturaTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.now = 0
 
-    def sensor(self, rom, miligrados, crc=True):
-        carpeta = self.root / rom
-        carpeta.mkdir(exist_ok=True)
+    def sensor(self, rom, miligrados, crc=True, bus=None):
+        # Simula /sys/bus/w1/devices: cada ROM enlaza a su master real.
+        bus = bus or ("w1_bus_master2" if rom == ID1 else "w1_bus_master1")
+        carpeta = self.root / bus / rom
+        carpeta.mkdir(parents=True, exist_ok=True)
+        enlace = self.root / rom
+        if enlace.is_symlink():
+            enlace.unlink()
+        enlace.symlink_to(carpeta, target_is_directory=True)
         (carpeta / "w1_slave").write_text(respuesta(miligrados, crc))
 
     def monitor(self, **kwargs):
-        return MonitorTemperatura(directorio=self.root, ids=kwargs.pop("ids", ("", "")),
+        return MonitorTemperatura(directorio=self.root, ids=kwargs.pop("ids", (ID1, ID2)),
                                   reloj=lambda: self.now, **kwargs)
 
     def test_conversion_crc_rango(self):
@@ -56,8 +63,7 @@ class TemperaturaTest(unittest.TestCase):
         datos = monitor.estado()["sensores"]
         self.assertEqual([d["id"] for d in datos], [ID1, ID2])
         self.assertEqual([d["temperatura_c"] for d in datos], [20, 32.5])
-        (self.root / ID1 / "w1_slave").unlink()
-        (self.root / ID1).rmdir()
+        (self.root / ID1).unlink()
         monitor.actualizar()
         datos = monitor.estado()["sensores"]
         self.assertEqual(datos[0]["id"], ID1)
@@ -89,9 +95,50 @@ class TemperaturaTest(unittest.TestCase):
         dato = monitor.estado()["sensores"][0]
         self.assertEqual(dato["estado"], "error_CRC")
         self.assertIsNone(dato["temperatura_c"])
-        sin_bus = MonitorTemperatura(directorio=self.root / "no-existe", ids=("", ""))
+        sin_bus = MonitorTemperatura(directorio=self.root / "no-existe", ids=(ID1, ID2))
         sin_bus.actualizar()
         self.assertEqual(sin_bus.estado()["sensores"][0]["estado"], "sin_bus")
+
+    def test_sin_asignar_no_confunde_los_canales(self):
+        self.sensor(ID2, 19000)
+        monitor = self.monitor(ids=(None, None))
+        monitor.actualizar()
+        self.assertEqual([d["estado"] for d in monitor.estado()["sensores"]],
+                         ["sin_asignar", "sin_asignar"])
+
+    def test_asignacion_persistente_y_master_invertido(self):
+        self.sensor(ID1, 22500)
+        self.sensor(ID2, 33000)
+        config = self.root / "config.json"
+        with patch("dosificadora.temperatura.archivo_configuracion", return_value=config), \
+                patch.dict("os.environ", {"UKUMARI_TEMP_SENSOR_1": "", "UKUMARI_TEMP_SENSOR_2": ""}):
+            self.assertEqual(guardar_asignacion(ID1, ID2, self.root), config)
+            self.assertEqual(cargar_ids(), (ID1, ID2))
+            self.sensor(ID1, 22500, bus="w1_bus_master1")
+            self.sensor(ID2, 33000, bus="w1_bus_master2")
+            monitor = MonitorTemperatura(directorio=self.root)
+            monitor.actualizar()
+            datos = monitor.estado()["sensores"]
+            self.assertEqual([d["gpio"] for d in datos], [4, 17])
+            self.assertEqual([d["temperatura_c"] for d in datos], [22.5, 33])
+            self.assertEqual([d["bus"] for d in datos], ["w1_bus_master1", "w1_bus_master2"])
+            (self.root / ID1).unlink()
+            reinicio = MonitorTemperatura(directorio=self.root)
+            reinicio.actualizar()
+            self.assertEqual(reinicio.estado()["sensores"][0]["estado"], "desconectado")
+            self.assertEqual(reinicio.estado()["sensores"][1]["temperatura_c"], 33)
+
+    def test_bus_compartido_se_rechaza(self):
+        self.sensor(ID1, 20000, bus="w1_bus_master1")
+        self.sensor(ID2, 22000, bus="w1_bus_master1")
+        with self.assertRaisesRegex(ValueError, "mismo bus"):
+            guardar_asignacion(ID1, ID2, self.root)
+        monitor = self.monitor()
+        monitor.actualizar()
+        self.assertEqual([d["estado"] for d in monitor.estado()["sensores"]],
+                         ["bus_compartido", "bus_compartido"])
+        self.assertEqual([d["temperatura_c"] for d in monitor.estado()["sensores"]],
+                         [None, None])
 
     def test_demo_y_configuracion_invalida(self):
         self.sensor(ID1, 20000)
@@ -114,9 +161,13 @@ class TemperaturaHTTPTest(unittest.TestCase):
         # bloquear el servidor ni invalidar la sesión del administrador.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            for rom, master, valor in ((ID1, "w1_bus_master1", 22500),
+                                        (ID2, "w1_bus_master2", 31500)):
+                real = root / master / rom
+                real.mkdir(parents=True)
+                (root / rom).symlink_to(real, target_is_directory=True)
+                (real / "w1_slave").write_text(respuesta(valor))
             path = root / ID1 / "w1_slave"
-            path.parent.mkdir()
-            path.write_text(respuesta(22500))
             bloqueado, liberar = Event(), Event()
             real_read = Path.read_text
 
@@ -126,7 +177,7 @@ class TemperaturaHTTPTest(unittest.TestCase):
                     liberar.wait(15)
                 return real_read(p, *args, **kwargs)
 
-            monitor = MonitorTemperatura(directorio=root, ids=(ID1, ""))
+            monitor = MonitorTemperatura(directorio=root, ids=(ID1, ID2))
             with patch.object(Path, "read_text", read):
                 server = ServidorWeb(("127.0.0.1", 0), monitor_temperatura=monitor)
                 hilo = Thread(target=server.serve_forever, daemon=True)
@@ -146,6 +197,19 @@ class TemperaturaHTTPTest(unittest.TestCase):
                         req("/api/admin/estado")
                     self.assertEqual(error.exception.code, 401)
                     token = req("/api/admin/login", {"pin": "123"})["token"]
+                    # El canal IO17 tiene que seguir actualizándose aunque IO4
+                    # esté bloqueado dentro del kernel.
+                    limite = monotonic() + 2
+                    while monotonic() < limite:
+                        datos = req("/api/admin/estado", token=token)
+                        if datos["temperaturas"]["sensores"][1]["temperatura_c"] == 31.5:
+                            break
+                        sleep(.05)
+                    else:
+                        self.fail("El otro bus también se bloqueó")
+                    nuevo = root / ID2 / "nuevo"
+                    nuevo.write_text(respuesta(32000))
+                    nuevo.replace(root / ID2 / "w1_slave")
                     inicio = monotonic()
                     while monotonic() - inicio < 3.3:
                         datos = req("/api/admin/estado", token=token)
@@ -153,6 +217,7 @@ class TemperaturaHTTPTest(unittest.TestCase):
                         self.assertIsNone(datos["temperaturas"]["sensores"][0]["temperatura_c"])
                         sleep(.25)
                     self.assertEqual(server.admin.token, token)
+                    self.assertEqual(datos["temperaturas"]["sensores"][1]["temperatura_c"], 32.0)
                     liberar.set()
                     limite = monotonic() + 2
                     while monotonic() < limite:
