@@ -60,6 +60,16 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - El nuevo firmware sigue bloqueado por defecto para diagnóstico. Al no instalar sensores de puerta, la activación física queda pendiente de la protección de acceso alternativa. D42/D48 ya no se configuran ni se leen. El paro físico independiente y las guardas fijas deben comprobarse antes de habilitar cualquier movimiento; su validación sigue pendiente. La mera confirmación de que se instalarán no habilita el banco.
 - Al salir, ocultar la pestaña o perder la sesión (3 s sin sondeo), se solicita STOP y se deja de enviar PING; el Mega mantiene su watchdog serial. Si se pierde la telemetría, los valores se muestran como no disponibles.
 
+### Uso con pantalla táctil (Raspberry Pi)
+
+- **Acceso:** el teclado numérico incorporado permite introducir un PIN numérico, borrarlo con C o corregir el último carácter con ⌫. El campo sigue ocultando el código y admite también el teclado físico para PIN alfanuméricos. No cambia el PIN ni se guarda en el navegador.
+- **Parámetros:** toca cualquier campo numérico de pesaje o pruebas para abrir el teclado compartido. Admite decimales donde el campo los permita y signo negativo para el factor HX711. Aceptar actualiza únicamente el campo, no envía órdenes. Cancelar conserva el valor anterior.
+- **Calibración, tara y ARM:** las tres confirmaciones se muestran dentro de la página. No bloquean el sondeo de 400 ms: puedes leerlas y responder sin que expire la sesión por una ventana emergente. Cancelar no envía ninguna orden.
+- **Parar todo:** el botón de cabecera permanece accesible sobre las ventanas y descarta cualquier confirmación o edición pendiente. Si se pierde la sesión o la conexión, las ventanas se cierran. Se conserva el límite de 3 s sin sondeo, el envío de STOP y el watchdog; no constituye un paro de emergencia físico.
+- La pantalla está adaptada al formato horizontal de 800 × 480 y a pantallas estrechas, sin depender del teclado virtual del sistema operativo. Para arrancar el servidor sin escribir un nuevo PIN en la terminal, configura localmente `UKUMARI_ADMIN_PIN` antes del inicio; el modo real sigue exigiendo un PIN distinto de 123 de al menos cuatro caracteres.
+- El HX711 del montaje actual utiliza DT D38 y SCK D40. La rotulación del administrador refleja estos pines.
+
+
 ## Recorrido del cliente
 
 1. Bienvenida y selección de Chocolate, Vainilla o Fresa. Todos se preparan con agua; no hay selección de líquido.
@@ -100,6 +110,8 @@ dosificadora/
             LICENSE-QR.txt Avisos de licencia
             assets/        Imágenes del material de referencia
 tests/test_web.py           Pruebas del nuevo flujo de cliente
+tests/test_admin_touch.py   Pruebas opcionales del panel táctil (Playwright + Chromium)
+tests/test_admin_touch_js.cjs  Pruebas deterministas del JavaScript (Node.js)
 firmware/                   Firmwares anteriores, sin cambios
 ```
 
@@ -110,3 +122,21 @@ python -m unittest discover -s tests -v
 ```
 
 Resultado en el entorno de desarrollo: 44 pruebas aprobadas (38 anteriores y 6 nuevas). Se verificaron las rutas HTTP y la generación de matriz QR mediante Node.js, que se usó solo para validar el script y no es necesario al ejecutar la aplicación. El prototipo fue revisado por el equipo antes de incorporarlo al repositorio.
+
+### Pruebas del administrador táctil
+
+Además de las pruebas Python habituales, si Playwright y Chromium están disponibles se pueden ejecutar las pruebas de navegador en el servidor virtual:
+
+```sh
+python -m unittest discover -s tests -p test_admin_touch.py -v
+```
+
+Estas pruebas no conectan hardware, no realizan pagos y verifican el teclado, las confirmaciones no bloqueantes y el cierre por pérdida real de sondeo. Se omiten automáticamente cuando no está disponible Playwright o Chromium. Las comprobaciones físicas siguen siendo independientes.
+
+Sin navegador también se puede probar la lógica JavaScript (requiere Node.js, sin dependencias npm):
+
+```sh
+node tests/test_admin_touch_js.cjs
+```
+
+Esta prueba usa un DOM simulado y verifica el sondeo durante la confirmación, los teclados, la cancelación, STOP y la invalidación de sesión; no sustituye las pruebas visuales o táctiles en Chromium.

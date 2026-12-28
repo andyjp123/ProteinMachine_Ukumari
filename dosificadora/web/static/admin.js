@@ -4,30 +4,53 @@ const names = ["Chocolate", "Vainilla", "Fresa"], axes = ["X","Y","Z"];
 const stations = ["Entrega","Fresa","Vainilla","Chocolate","Agua"];
 const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1",ir2:"IR 2",ir3:"IR 3",ir4:"IR 4",ir5:"IR 5"};
 const stage = ["Reposo","Agua","Viaje a polvo","Dosificación","Viaje a entrega","Recoger","Retorno","Transporte manual","Agua manual","Dosis manual","Fallo"];
-let token = "", last = null, timer = null, running = false, history = [], seenEvents = "";
+let token = "", last = null, timer = null, running = 0, history = [], seenEvents = "";
+let loginPending = false, touch = null;
 function put(id, value, css="") { const el=$(id); el.textContent=value; el.className=css; }
 function mark(id, value, yes, no){put(id, value == null ? "—" : value ? yes : no, value == null ? "" : value ? "on" : "off");}
 function dir(x) { return x === 1 ? "+" : x === -1 ? "−" : "—"; }
 function num(id){ const s=$(id).value.trim(); return s === "" ? null : Number(s); }
 async function request(path, data, keepalive=false) {
- const headers = {}; if(token) headers.Authorization="Bearer "+token;
+ const requestToken = token;
+ const headers = {}; if(requestToken) headers.Authorization="Bearer "+requestToken;
  const opt = {headers, cache:"no-store", keepalive};
  if(data !== undefined){opt.method="POST";headers["Content-Type"]="application/json";opt.body=JSON.stringify(data);}
  const res = await fetch("/api/admin/"+path,opt);
  const json = await res.json();
- if(!res.ok){if(res.status === 401 && token) closeSession("La sesión terminó. Ingresa de nuevo.");throw Error(json.error || "Solicitud rechazada.");}
+ if(!res.ok){if(res.status === 401 && requestToken && token === requestToken) closeSession("La sesión terminó. Ingresa de nuevo.");throw Error(json.error || "Solicitud rechazada.");}
  return json;
 }
 function closeSession(message=""){
- token="";last=null;history=[];clearTimeout(timer);
+ hideTouch(false);
+ token="";last=null;history=[];seenEvents="";running=0;clearTimeout(timer);
+ $("pin").value="";
  $("dashboard").hidden=true;$("stop").hidden=true;$("logout").hidden=true;$("login").hidden=false;
  $("loginError").textContent=message;$("pin").focus();
 }
+// El teclado de acceso usa el input de contraseña existente; no guarda el PIN.
+$("pinPad").addEventListener("click", e=>{
+ const b=e.target.closest("[data-pin-key]");
+ if(!b || loginPending)return;
+ const input=$("pin"), key=b.dataset.pinKey;
+ if(key==="clear")input.value="";
+ else if(key==="back")input.value=input.value.slice(0,-1);
+ else input.value+=key;
+ input.focus({preventScroll:true});
+});
 $("loginForm").addEventListener("submit", async e=>{
- e.preventDefault();$("loginError").textContent="";
- try{ const res=await request("login",{pin:$("pin").value});token=res.token;$("pin").value="";
- $("dashboard").hidden=false;$("login").hidden=true;$("stop").hidden=false;$("logout").hidden=false;await poll();
+ e.preventDefault();
+ if(loginPending || token)return;
+ loginPending=true;
+ $("loginSubmit").disabled=true;
+ $("loginError").textContent="";
+ try{
+  const res=await request("login",{pin:$("pin").value});
+  token=res.token;
+  $("pin").value="";
+  $("dashboard").hidden=false;$("login").hidden=true;$("stop").hidden=false;$("logout").hidden=false;
+  await poll();
  }catch(e){$("loginError").textContent=e.message;}
+ finally{loginPending=false;$("loginSubmit").disabled=false;}
 });
 $("logout").addEventListener("click", async ()=>{try{await request("salir",{});}catch(e){}closeSession();});
 window.addEventListener("pagehide",()=>{if(token)request("salir",{},true).catch(()=>{});});
@@ -87,34 +110,197 @@ function render(d){
  }
  $("simulation").hidden=d.modo!=="virtual";
  for(const id of Object.keys(sensorNames)){const v=id.startsWith("ir")?ir?.[Number(id[2])-1]:d.simulacion?.[id];const b=$("sim_"+id);b.textContent=sensorNames[id]+" · "+(v==null?"—":v?"Activo":"Inactivo");b.classList.toggle("active",v===1);b.disabled=running||v==null;}
+ // La confirmación solo se puede aceptar mientras la operación siga habilitada.
+ if(touch && !live)hideTouch(false);
+ else if(touch?.kind==="confirm")$("confirmAccept").disabled=touch.opener.disabled;
  const signature=JSON.stringify(d.eventos);
  if(signature!==seenEvents){seenEvents=signature;$("events").replaceChildren(...d.eventos.map(v=>{const el=document.createElement("div");el.textContent=v;return el;}));$("events").scrollTop=$("events").scrollHeight;}
 }
+// Se consulta el estado incluso mientras el diálogo o el teclado están abiertos.
 async function poll(){
- if(!token)return;
- try{const d=await request("estado");if(token)render(d);}
- catch(e){if(token){render({modo:last?.modo,conectado:false,ir:null,seguridad:null,estado:null,act:null,peso:null,masa:null,eventos:last?.eventos||[]});put("connection","Conexión interrumpida","off");}}
- finally{if(token)timer=setTimeout(poll,400);}
+ const session=token;
+ if(!session)return;
+ try{const d=await request("estado");if(token===session)render(d);}
+ catch(e){if(token===session){render({modo:last?.modo,conectado:false,ir:null,seguridad:null,estado:null,act:null,peso:null,masa:null,eventos:last?.eventos||[]});put("connection","Conexión interrumpida","off");}}
+ finally{if(token===session)timer=setTimeout(poll,400);}
 }
 async function execute(action, data={}){
- if(!token || (running&&action!=="stop"))return;
- running=true;
+ const session=token;
+ if(!session || (running&&action!=="stop"))return;
+ running++;
  try{
- await request("accion",{accion:action,...data});put("notice","Comando "+(action==="stop"?"STOP solicitado":"enviado")+". Consulta los eventos y las salidas reportadas.");
- }catch(e){put("notice",e.message);}
- finally{running=false;}
+  await request("accion",{accion:action,...data});
+  if(token===session)put("notice","Comando "+(action==="stop"?"STOP solicitado":"enviado")+". Consulta los eventos y las salidas reportadas.");
+ }catch(e){if(token===session)put("notice",e.message);}
+ finally{if(token===session)running--;}
 }
-$("stop").addEventListener("click",()=>execute("stop"));
+
+// Ventana propia, no utiliza confirm() ni bloquea el sondeo de 400 ms.
+// El fondo del panel se desactiva, pero PARAR TODO y Salir quedan accesibles.
+function showTouch(kind, opener, data={}){
+ if(!token || touch)return false;
+ touch={kind,opener,session:token,...data};
+ $("dashboard").inert=true;
+ $("confirmPanel").hidden=kind!=="confirm";
+ $("numberPanel").hidden=kind!=="number";
+ $("touchOverlay").hidden=false;
+ return true;
+}
+function hideTouch(restoreFocus=true){
+ if(!touch)return;
+ const {opener}=touch;
+ touch=null;
+ $("touchOverlay").hidden=true;
+ $("confirmPanel").hidden=true;
+ $("numberPanel").hidden=true;
+ $("dashboard").inert=false;
+ $("numberDraft").value="";
+ $("numberError").textContent="";
+ if(restoreFocus && token && opener && !opener.disabled)opener.focus({preventScroll:true});
+}
+
+// Capturamos una copia de los parámetros al abrir la confirmación y volvemos
+// a comprobar la sesión y los interbloqueos antes de enviar una sola orden.
+function confirmAction(action, data, opener){
+ const messages={
+  armar:["Habilitar actuadores (ARM)","Confirma la inspección de las protecciones fijas y que la zona de movimiento está despejada."],
+  tara:["Tarar carro vacío","Confirma que la plataforma está completamente vacía y estable."],
+  calibrar:["Confirmar calibración","Confirma que el factor se obtuvo mediante calibración física. Se invalidará la tara anterior."]
+ };
+ if(!showTouch("confirm",opener,{action,data}))return;
+ const [title,message]=messages[action];
+ $("confirmTitle").textContent=title;
+ $("confirmMessage").textContent=message;
+ $("confirmDetail").hidden=action!=="calibrar";
+ $("confirmDetail").textContent=action==="calibrar"?data.factor+" cuentas/g":"";
+ $("confirmAccept").disabled=opener.disabled;
+ $("confirmCancel").focus({preventScroll:true});
+}
+$("confirmCancel").addEventListener("click",()=>hideTouch());
+$("confirmAccept").addEventListener("click",()=>{
+ if(touch?.kind!=="confirm")return;
+ const pending=touch;
+ if(token!==pending.session || !last?.conectado || running || pending.opener.disabled){
+  hideTouch(false);
+  put("notice","Operación cancelada: comprueba el estado y vuelve a intentarlo.");
+  return;
+ }
+ hideTouch();
+ execute(pending.action,pending.data);
+});
+
+// Teclado común para todos los parámetros numéricos. El borrador solo se
+// aplica al campo al aceptar: nunca dispara comandos de motores ni pesaje.
+function openNumber(input){
+ if(!showTouch("number",input,{input}))return;
+ const label=input.closest("label");
+ $("numberTitle").textContent=label?.childNodes[0]?.textContent.trim() || "Editar parámetro";
+ const draft=$("numberDraft");
+ draft.value=input.value;
+ $("numberError").textContent="";
+ const allowDecimal=input.step==="any" || (input.step!=="" && !Number.isInteger(Number(input.step)));
+ const allowSign=input.id==="factor";
+ touch.allowDecimal=allowDecimal;
+ touch.allowSign=allowSign;
+ $("numberPad").querySelector('[data-number-key="decimal"]').disabled=!allowDecimal;
+ $("numberPad").querySelector('[data-number-key="sign"]').disabled=!allowSign;
+ draft.focus({preventScroll:true});
+ draft.select();
+}
+document.querySelectorAll("#dashboard input[type=number]").forEach(input=>{
+ input.addEventListener("click",()=>openNumber(input));
+});
+function keyDraft(key){
+ if(touch?.kind!=="number")return;
+ const draft=$("numberDraft");
+ const current=draft.value, start=draft.selectionStart??current.length, end=draft.selectionEnd??start;
+ let next=current, caret=start;
+ if(key==="clear"){next="";caret=0;}
+ else if(key==="back"){
+  const from=start===end?Math.max(0,start-1):start;
+  next=current.slice(0,from)+current.slice(end);caret=from;
+ }else if(key==="sign"){
+  if(!touch.allowSign)return;
+  next=current.startsWith("-")?current.slice(1):"-"+current;
+  caret=next.length;
+ }else{
+  if(key==="decimal"){
+   if(!touch.allowDecimal)return;
+   key=".";
+  }
+  next=current.slice(0,start)+key+current.slice(end);
+  caret=start+key.length;
+ }
+ const pattern=touch.allowDecimal?/^-?\d*(?:\.\d*)?$/:/^-?\d*$/;
+ if(!pattern.test(next) || (!touch.allowSign && next.startsWith("-")))return;
+ draft.value=next;
+ draft.focus({preventScroll:true});
+ draft.setSelectionRange(caret,caret);
+ $("numberError").textContent="";
+}
+$("numberPad").addEventListener("pointerdown",e=>{
+ if(e.target.closest("button"))e.preventDefault(); // conserva el cursor del campo
+});
+$("numberPad").addEventListener("click",e=>{
+ const b=e.target.closest("[data-number-key]");
+ if(b && !b.disabled)keyDraft(b.dataset.numberKey);
+});
+function numberError(input,value){
+ if(value==="")return "Introduce un valor numérico.";
+ const n=Number(value);
+ if(!Number.isFinite(n))return "Introduce un número válido.";
+ if(input.id==="factor" && (Math.abs(n)<.01 || Math.abs(n)>1000000))
+  return "El factor debe tener una magnitud entre 0,01 y 1.000.000.";
+ const probe=input.cloneNode();
+ probe.value=value;
+ if(probe.value==="" || !probe.validity.valid){
+  if(probe.validity.rangeUnderflow || probe.validity.rangeOverflow)
+   return "Valor permitido: "+input.min+" a "+input.max+".";
+  return "Respeta el incremento permitido ("+(input.step||"1")+").";
+ }
+ return "";
+}
+function applyNumber(){
+ if(touch?.kind!=="number")return;
+ if(token!==touch.session){hideTouch(false);return;}
+ const input=touch.input, value=$("numberDraft").value.trim().replace(",",".");
+ const error=numberError(input,value);
+ if(error){$("numberError").textContent=error;return;}
+ input.value=value;
+ hideTouch();
+}
+$("numberCancel").addEventListener("click",()=>hideTouch());
+$("numberAccept").addEventListener("click",applyNumber);
+$("numberDraft").addEventListener("keydown",e=>{
+ if(e.key==="Enter"){e.preventDefault();applyNumber();}
+});
+document.addEventListener("keydown",e=>{
+ if(e.key==="Escape" && touch){e.preventDefault();hideTouch();}
+});
+
+$("stop").addEventListener("click",()=>{
+ hideTouch(false); // STOP cancela inmediatamente las operaciones pendientes.
+ execute("stop");
+});
 document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{
- const action=b.dataset.action;let d={};
- if(action==="armar"&&!confirm("¿Confirmas la inspección de las protecciones fijas y la zona de movimiento despejada?"))return;
- if(action==="tara"){if(!confirm("Confirma que la plataforma está completamente vacía."))return;d.confirmar=true;}
- if(action==="calibrar"){if(!confirm("¿Factor obtenido mediante calibración física? Se invalidará la tara anterior."))return;d.factor=num("factor");d.confirmar=true;}
+ if(!token || touch || running || b.disabled)return;
+ const action=b.dataset.action;
+ let d={};
+ if(action==="calibrar"){
+  const error=numberError($("factor"),$("factor").value);
+  if(error){put("notice",error);return;}
+  d.factor=num("factor");
+  d.confirmar=true;
+ }else if(action==="tara")d.confirmar=true;
+ if(["armar","tara","calibrar"].includes(action)){
+  confirmAction(action,d,b);
+  return;
+ }
  if(action==="velocidad")d.pwm=num("speed");
  if(action==="agitador"||action==="tornillo"){
- d.canal=num("channel");d.sentido=num("direction");
- if(action==="agitador"){d.pwm=num("agPwm");d.ms=Math.round(num("duration")*1000);}
- else {d.spr=num("spr");d.pasos=Math.round(num("revs")*d.spr);d.pps=num("pps");}
+  d.canal=num("channel");d.sentido=num("direction");
+  if(action==="agitador"){d.pwm=num("agPwm");d.ms=Math.round(num("duration")*1000);}
+  else {d.spr=num("spr");d.pasos=Math.round(num("revs")*d.spr);d.pps=num("pps");}
  }
  execute(action,d);
 }));

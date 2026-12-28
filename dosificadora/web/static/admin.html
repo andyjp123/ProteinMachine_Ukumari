@@ -14,8 +14,21 @@
 <main>
 <section id="login" class="login panel">
   <h1>Acceso administrador</h1><p>Monitoreo de sensores y pruebas de actuadores.</p>
-  <form id="loginForm"><label for="pin">PIN de operador</label><input id="pin" type="password" autocomplete="off" required autofocus><button class="primary">Ingresar</button></form>
-  <p id="loginError" role="alert"></p><a href="/">Volver al inicio</a>
+  <form id="loginForm">
+    <div class="login-fields">
+      <label for="pin">PIN de operador</label>
+      <input id="pin" type="password" inputmode="none" autocomplete="off" required autofocus>
+      <button id="loginSubmit" type="submit" class="primary">Ingresar</button>
+      <p id="loginError" role="alert"></p>
+      <a href="/">Volver al inicio</a>
+    </div>
+    <div id="pinPad" class="keypad pin-keypad" role="group" aria-label="Teclado numérico del PIN">
+      <button type="button" data-pin-key="1">1</button><button type="button" data-pin-key="2">2</button><button type="button" data-pin-key="3">3</button>
+      <button type="button" data-pin-key="4">4</button><button type="button" data-pin-key="5">5</button><button type="button" data-pin-key="6">6</button>
+      <button type="button" data-pin-key="7">7</button><button type="button" data-pin-key="8">8</button><button type="button" data-pin-key="9">9</button>
+      <button type="button" data-pin-key="clear" aria-label="Borrar PIN">C</button><button type="button" data-pin-key="0">0</button><button type="button" data-pin-key="back" aria-label="Borrar último carácter">⌫</button>
+    </div>
+  </form>
 </section>
 <div id="dashboard" hidden>
   <div class="heading"><div><h1>Panel de control</h1><p id="connection">Esperando telemetría…</p></div><div class="status" id="armed">Sin datos</div></div>
@@ -24,7 +37,7 @@
     <section class="panel sensors">
       <h2>Sensores de posición <small>Activos LOW</small></h2>
       <div class="rail" id="rail"></div>
-      <div class="safety"><div><small>Vaso · por peso</small><strong id="vaso">—</strong></div><div><small>HX711 (gramos) · D36 / D38</small><strong id="hx">—</strong></div></div>
+      <div class="safety"><div><small>Vaso · por peso</small><strong id="vaso">—</strong></div><div><small>HX711 (gramos) · D38 / D40</small><strong id="hx">—</strong></div></div>
     </section>
     <section class="panel weighing">
       <h2>Pesaje</h2>
@@ -33,7 +46,7 @@
       <canvas id="chart" width="500" height="95" aria-label="Historial de masa de los últimos 30 segundos"></canvas>
       <small>Últimos 30 s · masa instantánea</small>
       <p>ADC: <strong id="raw">—</strong> · Calibración: <strong id="calibrated">—</strong></p>
-      <div class="form-line"><label>Factor de calibración (cuentas/g)<input type="number" id="factor" step="any" placeholder="Factor medido"></label><button class="secondary" data-action="calibrar">Calibrar</button></div>
+      <div class="form-line"><label>Factor de calibración (cuentas/g)<input type="number" inputmode="none" id="factor" step="any" placeholder="Factor medido"></label><button class="secondary" data-action="calibrar">Calibrar</button></div>
       <button class="secondary" data-action="tara" id="tareBtn">Tarar carro vacío</button>
       <small>Desarma y vacía el carro antes de calibrar o tarar.</small>
     </section>
@@ -48,12 +61,12 @@
     <section class="panel controls">
       <h2>Pruebas manuales</h2>
       <div class="arm"><button class="primary" data-action="armar" id="armBtn">Habilitar actuadores (ARM)</button><small id="interlock">Esperando estado del firmware.</small></div>
-      <div class="test"><h3>Transporte</h3><div class="form-line"><label>PWM <input type="number" id="speed" min="1" max="255" value="135"></label><button data-action="velocidad" class="secondary">Aplicar</button></div><div class="button-row"><button data-action="avance">← Estación 1</button><button data-action="inicio">Estación 5 →</button></div></div>
+      <div class="test"><h3>Transporte</h3><div class="form-line"><label>PWM <input type="number" inputmode="none" id="speed" min="1" max="255" value="135"></label><button data-action="velocidad" class="secondary">Aplicar</button></div><div class="button-row"><button data-action="avance">← Estación 1</button><button data-action="inicio">Estación 5 →</button></div></div>
       <div class="test"><h3>Bomba de agua</h3><button data-action="bomba">Probar bomba · 6,4 s</button><small>Requiere vaso, HX711 y estación 5.</small></div>
       <div class="test"><h3>Dosificación</h3><label>Conjunto <select id="channel"><option value="0">X · Chocolate</option><option value="1">Y · Vainilla</option><option value="2">Z · Fresa</option></select></label>
       <label>Sentido lógico <select id="direction"><option value="1">+ (DIR HIGH / IN1 HIGH)</option><option value="-1">− (DIR LOW / IN2 HIGH)</option></select></label>
-      <div class="form-line"><label>PWM agitador<input type="number" id="agPwm" min="1" max="255" value="100"></label><label>Duración (s)<input type="number" id="duration" min="0.1" max="10" step="0.1" value="3"></label></div><button data-action="agitador">Probar agitador</button>
-      <div class="form-line"><label>Pasos/vuelta<input type="number" id="spr" min="1" max="10000" value="200"></label><label>Vueltas<input type="number" id="revs" min="0.01" max="500" step="0.01" value="2"></label><label>Pasos/s<input type="number" id="pps" min="1" max="1000" value="200"></label></div><div class="button-row"><button data-action="tornillo">Probar tornillo</button><button class="secondary" data-action="cero">Poner contador a cero</button></div>
+      <div class="form-line"><label>PWM agitador<input type="number" inputmode="none" id="agPwm" min="1" max="255" value="100"></label><label>Duración (s)<input type="number" inputmode="none" id="duration" min="0.1" max="10" step="0.1" value="3"></label></div><button data-action="agitador">Probar agitador</button>
+      <div class="form-line"><label>Pasos/vuelta<input type="number" inputmode="none" id="spr" min="1" max="10000" value="200"></label><label>Vueltas<input type="number" inputmode="none" id="revs" min="0.01" max="500" step="0.01" value="2"></label><label>Pasos/s<input type="number" inputmode="none" id="pps" min="1" max="1000" value="200"></label></div><div class="button-row"><button data-action="tornillo">Probar tornillo</button><button class="secondary" data-action="cero">Poner contador a cero</button></div>
       <small>Prueba por pulsos, máximo 30 s. Ajusta pasos/vuelta al microstepping real.</small></div>
     </section>
     <section class="panel" id="simulation" hidden><h2>Simulación de entradas</h2><p class="hint">Solo en modo virtual; no modifica pines físicos.</p><div id="switches" class="switches"></div></section>
@@ -61,5 +74,36 @@
   </div>
 </div>
 </main>
+<!-- Diálogos no bloqueantes: la cabecera permanece disponible para PARAR TODO. -->
+<div id="touchOverlay" class="touch-overlay" hidden>
+  <section id="confirmPanel" class="touch-panel" role="dialog" aria-labelledby="confirmTitle" hidden>
+    <h2 id="confirmTitle">Confirmar operación</h2>
+    <p id="confirmMessage"></p>
+    <div id="confirmDetail" class="touch-detail" hidden></div>
+    <div class="touch-footer">
+      <button type="button" id="confirmCancel" class="secondary">Cancelar</button>
+      <button type="button" id="confirmAccept" class="primary">Confirmar</button>
+    </div>
+  </section>
+  <section id="numberPanel" class="touch-panel number-panel" role="dialog" aria-labelledby="numberTitle" hidden>
+    <h2 id="numberTitle">Editar parámetro</h2>
+    <label for="numberDraft" class="number-label">Valor</label>
+    <input id="numberDraft" type="text" inputmode="none" autocomplete="off" spellcheck="false">
+    <p id="numberError" class="touch-error" role="alert"></p>
+    <div id="numberPad" class="keypad number-keypad" role="group" aria-label="Teclado numérico">
+      <button type="button" data-number-key="7">7</button><button type="button" data-number-key="8">8</button><button type="button" data-number-key="9">9</button>
+      <button type="button" data-number-key="back" aria-label="Borrar último carácter">⌫</button>
+      <button type="button" data-number-key="4">4</button><button type="button" data-number-key="5">5</button><button type="button" data-number-key="6">6</button>
+      <button type="button" data-number-key="clear" aria-label="Borrar valor">C</button>
+      <button type="button" data-number-key="1">1</button><button type="button" data-number-key="2">2</button><button type="button" data-number-key="3">3</button>
+      <button type="button" data-number-key="sign" aria-label="Cambiar signo">±</button>
+      <button type="button" data-number-key="0" class="key-zero">0</button><button type="button" data-number-key="decimal" aria-label="Separador decimal">.</button>
+    </div>
+    <div class="touch-footer">
+      <button type="button" id="numberCancel" class="secondary">Cancelar</button>
+      <button type="button" id="numberAccept" class="primary">Aceptar</button>
+    </div>
+  </section>
+</div>
 </body>
 </html>
