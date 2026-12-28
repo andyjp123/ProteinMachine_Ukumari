@@ -25,7 +25,7 @@ constexpr byte IR[5] = {23,25,27,29,31}; // estación 1 a 5, activos LOW
 constexpr byte AG_PWM = 44;      // PWM unico compartido, no tres salidas independientes
 constexpr byte AG_IN1[3] = {49,43,39};
 constexpr byte AG_IN2[3] = {47,41,37};
-constexpr byte HX_DT = 40, HX_SCK = 38; // un solo HX711 en el carro
+constexpr byte HX_DT = 38, HX_SCK = 40; // un solo HX711 en el carro
 constexpr byte ACTIVE_IR = LOW;
 constexpr bool PINOUT_VERIFICADO = UKUMARI_PINOUT_VERIFICADO != 0;
 constexpr bool PROTECCION_VERIFICADA = UKUMARI_PROTECCION_FIJA_VERIFICADA != 0;
