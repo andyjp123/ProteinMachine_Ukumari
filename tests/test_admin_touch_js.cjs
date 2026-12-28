@@ -119,5 +119,12 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
     assert.equal(element("login").hidden,false);
     assert.equal(run("token"),"");
     assert.equal(requests.filter(r=>r.data?.accion==="armar").length,0);
-    console.log("OK: sondeo, confirmaciones, teclado, STOP y cierre de sesión");
+    // La temperatura real incluso puede ser cero; los errores no son cero.
+    run('renderTemperatura({origen:"raspberry",sensores:[{estado:"ok",temperatura_c:0,id:"28-000000000001"},{estado:"sin_actualizar",temperatura_c:25}]})');
+    assert.equal(element("tempValue1").textContent,"0.0");
+    assert.equal(element("tempValue2").textContent,"—");
+    assert.equal(element("tempStatus2").textContent,"Lectura caducada");
+    run('renderTemperatura(null)');
+    assert.equal(element("tempValue1").textContent,"—");
+    console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión y temperaturas");
 })().catch(error=>{console.error(error);process.exitCode=1;});

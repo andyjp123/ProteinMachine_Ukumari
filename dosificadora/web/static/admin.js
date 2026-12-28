@@ -82,8 +82,29 @@ function chart(m){
  for(const [t,v] of history){if(v===null){pen=false;continue;}const x=w*(1-(now-t)/30000),y=h-15-(h-25)*(v-lo)/(hi-lo);if(pen)ctx.lineTo(x,y);else ctx.moveTo(x,y);pen=true;}
  ctx.stroke();ctx.fillStyle="#9fb2af";ctx.font="12px system-ui";ctx.fillText(hi+" g",5,13);ctx.fillText(lo+" g",5,h-2);
 }
+// Las temperaturas provienen del kernel de la Raspberry, nunca del Mega.
+// Un valor ausente o caducado se representa con un guion, no con cero.
+function renderTemperatura(datos){
+ const estados={
+  esperando:"Esperando lectura",sin_bus:"Bus 1-Wire no disponible",
+  sin_sensor:"Sensor no detectado",desconectado:"Desconectado",
+  error_lectura:"Error de lectura",error_CRC:"CRC no válido",
+  error_formato:"Respuesta inválida",error_rango:"Fuera de rango",
+  sin_actualizar:"Lectura caducada",error_configuracion:"Revisar ID configurado",
+  deshabilitado:"Sin hardware (demo)"
+ };
+ put("tempSource",datos?.origen==="deshabilitado"?"Modo demostración":"Raspberry Pi · 1-Wire");
+ for(let i=1;i<=2;i++){
+  const sensor=datos?.sensores?.[i-1];
+  const ok=sensor?.estado==="ok"&&Number.isFinite(sensor.temperatura_c);
+  put("tempValue"+i,ok?sensor.temperatura_c.toFixed(1):"—");
+  put("tempStatus"+i,ok?"Lectura disponible":(estados[sensor?.estado]||"Sin lectura"),ok?"on":"");
+  put("tempId"+i,sensor?.id||"Sin asignar","temperature-id");
+ }
+}
 function render(d){
  last=d;const a=d.act,s=d.seguridad,e=d.estado,ir=d.ir,w=d.peso,live=d.conectado;
+ renderTemperatura(d.temperaturas);
  put("source",d.modo==="mega"?"MEGA REAL":"SIMULACIÓN");
  put("connection", live ? (d.modo==="mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
  put("armed",e?(e.armado?"ARMADO":"DESARMADO")+" · "+stage[e.etapa]:"Sin datos","status "+(e?.armado?"on":""));

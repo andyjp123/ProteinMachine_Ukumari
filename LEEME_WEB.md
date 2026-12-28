@@ -70,6 +70,67 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - El HX711 del montaje actual utiliza DT D38 y SCK D40. La rotulación del administrador refleja estos pines.
 
 
+## Temperatura desde la Raspberry Pi 4 (1-Wire)
+
+El administrador de `--mega-admin` y `--mega-unificado` muestra dos lecturas
+DS18B20 en °C, independientes del Mega. No hay control térmico, alarmas de
+seguridad ni valores ficticios: la demo muestra los sensores como deshabilitados.
+El módulo `dosificadora/temperatura.py` consulta `/sys/bus/w1/devices/28-*/w1_slave`
+en un hilo propio; nunca accede al hardware desde el sondeo HTTP del administrador
+ni desde el bucle de control de actuadores. La lectura se realiza sucesivamente
+para cada sensor, con una pausa de 0,5 s entre ciclos (el tiempo de conversión
+depende de la resolución del DS18B20). Una trama con CRC incorrecto, un sensor
+ausente o una lectura sin actualizar en 6 s se muestra sin valor.
+
+### Cableado y habilitación de 1-Wire
+
+Con Raspberry Pi apagada, si son DS18B20 de tres cables, conecta VCC a 3V3,
+GND a GND y DQ de ambos sensores al GPIO BCM4 (pin físico 7). En la placa
+HCDC HD040 de borneras corresponde a IO4. Utiliza una resistencia de 4,7 kΩ
+entre DQ y 3V3, compartida por los sensores si el bus no incluye ya una
+resistencia. Verifica las etiquetas/pinout de tus sensores y que GPIO4 esté libre.
+No conectes ninguna señal de 5 V a un GPIO. Los LED de la placa pueden afectar
+al bus; comprueba la estabilidad física de las lecturas, y en caso de error
+prueba un acceso directo al GPIO sin la extensión.
+
+1. Ejecuta `sudo raspi-config`, selecciona **Interface Options → 1-Wire** y
+   habilita la interfaz. Reinicia con `sudo reboot` (máquina desenergizada).
+2. Comprueba que existan uno o dos directorios de sensores:
+
+   ```sh
+   ls /sys/bus/w1/devices/
+   cat /sys/bus/w1/devices/28-*/w1_slave
+   ```
+
+   Espera CRC `YES` y un valor `t=` en milésimas de grado; por ejemplo
+   `t=23125` corresponde a 23,125 °C. El prefijo `28-` identifica DS18B20.
+3. Puedes verificar las temperaturas sin iniciar el servidor ni acceder al Mega:
+
+   ```sh
+   python -m dosificadora.temperatura
+   ```
+
+4. Inicia el administrador web del Mega de forma habitual y consulta
+   la sección **Temperatura**, debajo de los sensores de posición.
+
+La asignación automática toma las ROM detectadas en orden ascendente y conserva
+el número de cada sensor durante la sesión. Para garantizar la identidad física
+aunque falte uno al reiniciar, puedes fijar los identificadores antes de arrancar
+el servidor (sustituye los siguientes ejemplos por las ROM reales):
+
+```sh
+export UKUMARI_TEMP_SENSOR_1=28-000000000001
+export UKUMARI_TEMP_SENSOR_2=28-000000000002
+python -m dosificadora --web --mega-admin /dev/ttyUSB0
+```
+
+Para identificar cada ROM, conecta los sensores de uno en uno, apagando la
+Raspberry antes de cambiar las conexiones, y consulta el directorio 1-Wire.
+Ajusta el puerto USB del Mega según corresponda. Sin identificadores explícitos,
+si solo uno está conectado al iniciar, se asignará al primer hueco disponible;
+no utilices esa numeración para distinguir ubicaciones físicas permanentes.
+No se modifican los pines del Arduino ni se requiere recompilar su firmware.
+
 ## Recorrido del cliente
 
 1. Bienvenida y selección de Chocolate, Vainilla o Fresa. Todos se preparan con agua; no hay selección de líquido.

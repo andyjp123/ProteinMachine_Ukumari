@@ -11,6 +11,7 @@ from threading import Event, RLock, Thread, Timer
 from urllib.parse import parse_qs, urlsplit
 
 from ..pagos import StripeCheckout, clave_stripe
+from ..temperatura import MonitorTemperatura
 from .admin import MegaAdmin, SesionAdmin, VirtualAdmin
 from .ciclo import AccionInvalida, CicloWeb
 
@@ -53,6 +54,7 @@ class ServidorWeb(ThreadingHTTPServer):
         *,
         arduino_virtual=True,
         mega_unificado=False,
+        monitor_temperatura=None,
     ):
         if (puerto_mega or mega_unificado) and direccion[0] != "127.0.0.1":
             raise ValueError("El modo Mega solo admite 127.0.0.1.")
@@ -104,6 +106,11 @@ class ServidorWeb(ThreadingHTTPServer):
             if mega_disp:
                 mega_disp.cerrar()
             raise
+        # La lectura del bus 1-Wire se realiza en un hilo independiente.
+        # No entra en el lock de control del Mega ni en _avance().
+        self.temperatura = monitor_temperatura if monitor_temperatura is not None else MonitorTemperatura(
+            habilitado=self.real or self.mega_unificado)
+        self.temperatura.iniciar()
         self._detenido = Event()
         self._hilo = Thread(target=self._avance, daemon=True)
         self._hilo.start()
@@ -127,6 +134,8 @@ class ServidorWeb(ThreadingHTTPServer):
             self.ciclo.cerrar()
         if hasattr(self, "admin"):
             self.admin.dispositivo.cerrar()
+        if hasattr(self, "temperatura"):
+            self.temperatura.cerrar()
         super().server_close()
 
 
@@ -167,6 +176,8 @@ class Manejador(BaseHTTPRequestHandler):
                 if not self.server.admin.autenticar(self._token()):
                     return self._json({"error": "Sesión no válida."}, 401)
                 estado = self.server.admin.dispositivo.estado()
+            # estado() solo copia el snapshot; nunca lee un sensor desde HTTP.
+            estado["temperaturas"] = self.server.temperatura.estado()
             return self._json(estado)
         if ruta == "/api/estado":
             with self.server.lock:

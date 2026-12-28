@@ -55,3 +55,13 @@ button { touch-action: manipulation; }
   .login-fields #loginSubmit { grid-column: 1 / -1; }
   .touch-overlay { padding-top: 74px; }
 }
+
+/* Temperaturas medidas por la Raspberry Pi, independientes del Mega. */
+.temperature-section{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.temperature-section h2{margin-bottom:9px}
+.temperature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.temperature-card{display:grid;gap:3px;border:1px solid var(--line);border-radius:8px;padding:9px;min-width:0;background:#0d2021}
+.temperature-reading{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
+.temperature-reading strong{font-size:clamp(22px,3vw,30px);line-height:1.15;font-variant-numeric:tabular-nums;color:var(--gold)}
+.temperature-reading span,.temperature-card small{font-size:11px;color:var(--muted)}
+.temperature-id{font-size:10px!important;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
