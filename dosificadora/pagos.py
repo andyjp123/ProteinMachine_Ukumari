@@ -14,6 +14,7 @@ URLS_STRIPE = {
 }
 
 
+# Busca la clave según la configuración existente, sin incluirla en el repositorio.
 def clave_stripe() -> str:
     clave = getenv("UKUMARI_STRIPE_SECRET_KEY", "").strip()
     if clave:
@@ -39,6 +40,7 @@ def clave_stripe() -> str:
         return ""
 
 
+# Representa un producto asociado a una estación y su importe en centavos.
 @dataclass(frozen=True)
 class Producto:
     nombre: str
@@ -56,6 +58,7 @@ PRODUCTOS = {
 }
 
 
+# Estados que distinguen la confirmación, cancelación y otros resultados del cobro.
 class EstadoPago(Enum):
     PENDIENTE = "pendiente"
     PAGADO = "pagado"
@@ -64,6 +67,7 @@ class EstadoPago(Enum):
     ERROR = "error"
 
 
+# Prepara el diagnóstico del error de Checkout para la interfaz.
 def detalle_error_checkout(error: Exception) -> str:
     # Solo mostramos metadatos de diagnóstico, nunca el mensaje ni el cuerpo de la API.
     estado = getattr(error, "http_status", None)
@@ -94,8 +98,9 @@ def detalle_error_checkout(error: Exception) -> str:
     return "\n".join(detalles)
 
 
+# Encapsula la creación, consulta y cierre de sesiones de Stripe del panel original.
 class StripeCheckout:
-    def __init__(self, *, arduino_virtual: bool = False):
+    def __init__(self, *, arduino_virtual: bool=False):
         import stripe
 
         clave = clave_stripe()
@@ -126,6 +131,7 @@ class StripeCheckout:
             raise ValueError(f"Configura {variable} con una URL HTTPS.")
         return url
 
+    # Crea la sesión Checkout del producto y devuelve el identificador y enlace de pago.
     def crear(self, producto: Producto) -> tuple[str, str]:
         sesion = self._sesiones.create({
             "mode": "payment",
@@ -143,6 +149,7 @@ class StripeCheckout:
         })
         return sesion.id, sesion.url
 
+    # Comprueba el estado de la sesión y la correspondencia con el producto solicitado.
     def consultar(self, sesion_id: str, producto: Producto) -> EstadoPago:
         sesion = self._sesiones.retrieve(sesion_id)
         if sesion.payment_status == "paid":
@@ -153,6 +160,7 @@ class StripeCheckout:
             return EstadoPago.CERRADO
         return EstadoPago.PENDIENTE
 
+    # Intenta finalizar una sesión de pago que ya no debe permanecer abierta.
     def cerrar(self, sesion_id: str, producto: Producto) -> EstadoPago:
         try:
             self._sesiones.expire(sesion_id)
@@ -163,6 +171,7 @@ class StripeCheckout:
         return EstadoPago.CERRADO
 
 
+# Ejecuta la consulta del pago en segundo plano para mantener fluida la interfaz.
 class OperacionPago:
     """Mantiene una sesión de Checkout. Tkinter recibe resultados por una cola."""
 
@@ -178,6 +187,7 @@ class OperacionPago:
     def cancelar(self) -> None:
         self.cancelado.set()
 
+    # Gestiona el seguimiento del estado de Checkout y la petición de cancelación.
     def _ejecutar(self) -> None:
         try:
             sesion_id, url = self.checkout.crear(self.producto)

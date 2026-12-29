@@ -8,6 +8,7 @@ ESPERA_ARDUINO_S = 2
 REINTENTO_S = 2
 
 
+# Estados que distinguen apertura, conexión operativa y pérdida de comunicación.
 class EstadoConexion(Enum):
     DESCONECTADO = "Desconectado"
     CONECTANDO = "Conectando"
@@ -16,6 +17,7 @@ class EstadoConexion(Enum):
     ERROR = "Error"
 
 
+# Gestiona el puerto serie, el envío de comandos y la reconexión con el firmware original.
 class ConexionSerial:
     """Intercambia líneas con Arduino mediante sondeos periódicos del llamador."""
 
@@ -50,13 +52,15 @@ class ConexionSerial:
         self.estado = estado
         self.informar(estado, detalle)
 
-    def conectar(self, puerto: str, *, automatico: bool = False) -> None:
+    # Guarda la configuración del puerto y solicita su apertura.
+    def conectar(self, puerto: str, *, automatico: bool=False) -> None:
         if not puerto:
             return
         self._cerrar_puerto()
         self.puerto = puerto
         self._conectar(reintento=automatico)
 
+    # Abre el puerto e informa a la interfaz del resultado; se usa también en reintentos.
     def _conectar(self, reintento: bool) -> None:
         try:
             self._serial = self._abrir(self.puerto)
@@ -84,6 +88,7 @@ class ConexionSerial:
         self._cerrar_puerto()
         self._cambiar_estado(EstadoConexion.DESCONECTADO)
 
+    # Cierra el puerto que falló y prepara el estado de reconexión.
     def _perder_conexion(self) -> None:
         self._cerrar_puerto()
         self.registrar("Conexión USB perdida. Intentando reconectar...")
@@ -95,6 +100,7 @@ class ConexionSerial:
         if self._serial.write(datos) != len(datos):
             raise OSError("Escritura serial incompleta.")
 
+    # Envía una orden si la conexión está disponible; devuelve el resultado del envío.
     def enviar(self, comando: str) -> bool:
         if self.estado is not EstadoConexion.CONECTADO:
             return False
@@ -106,6 +112,7 @@ class ConexionSerial:
         self.registrar(f"> {comando}")
         return True
 
+    # Lee mensajes completos y gestiona los intentos de reconexión sin detener la interfaz.
     def sondear(self) -> None:
         if self.estado is EstadoConexion.RECONECTANDO:
             if monotonic() >= self._proximo_paso:

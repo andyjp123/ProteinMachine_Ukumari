@@ -1,3 +1,4 @@
+# Pruebas del monitor 1-Wire con directorios y lecturas controlados.
 """Pruebas sin Raspberry Pi: sysfs temporal y servidor web local."""
 import json
 import tempfile

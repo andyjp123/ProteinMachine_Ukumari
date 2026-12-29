@@ -25,6 +25,7 @@ def archivo_configuracion():
     return base / "ukumari" / "temperatura.json"
 
 
+# Normalizar ROM y rechazar duplicados antes de usar los canales.
 def validar_ids(ids):
     ids = tuple(str(i).strip().lower() if i else None for i in ids)
     if (len(ids) != 2 or any(i and not PATRON_ID.fullmatch(i) for i in ids)
@@ -121,6 +122,7 @@ class MonitorTemperatura:
             "_instante": instante,
         }
 
+    # Iniciar un lector por canal para que un bus lento no bloquee al otro.
     def iniciar(self):
         if not self.habilitado or self._error_config or self._hilos:
             return
@@ -130,17 +132,20 @@ class MonitorTemperatura:
             self._hilos.append(hilo)
             hilo.start()
 
+    # Señalizar el cierre y esperar a los hilos del monitor.
     def cerrar(self):
         self._detener.set()
         for hilo in self._hilos:
             # Una conversión bloqueada no debe detener el cierre del servidor.
             hilo.join(timeout=0.2)
 
+    # Mantener el sondeo fuera del hilo de peticiones HTTP.
     def _ciclo(self, indice):
         while not self._detener.is_set():
             self.actualizar_canal(indice)
             self._detener.wait(self.intervalo)
 
+    # Actualizar el registro compartido bajo el candado.
     def _publicar(self, indice, estado, temperatura=None, bus=None):
         with self._lock:
             self._datos[indice] = self._registro(

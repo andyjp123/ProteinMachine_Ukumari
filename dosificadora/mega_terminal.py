@@ -9,6 +9,7 @@ import time
 FIRMWARE = "READY UKUMARI_MEGA_V2_AGUA"
 
 
+# Terminal de servicio: identifica el Mega, escucha telemetría y mantiene el heartbeat.
 def main():
     parser = argparse.ArgumentParser(description="Terminal USB del nuevo firmware Mega UKUMARI")
     parser.add_argument("puerto", help="COM5 en Windows o /dev/ttyACM0 en Linux")
@@ -27,12 +28,14 @@ def main():
             fallo = threading.Event()
             identificado = threading.Event()
 
+            # Serializa las escrituras para no mezclar los comandos de usuario con los PING.
             def enviar(linea):
                 payload = (linea + "\n").encode("ascii")
                 with lock:
                     if ser.write(payload) != len(payload):
                         raise OSError("Escritura serial incompleta")
 
+            # Reconstruye mensajes por LF y detecta la identificación exacta del firmware.
             def recibir():
                 entrada = bytearray()
                 try:
@@ -64,6 +67,7 @@ def main():
                 lector.join(timeout=1)
                 return 1
 
+            # Mantiene viva la sesión serie hasta que se solicita el cierre o falla la comunicación.
             def pulso():
                 try:
                     while not detener.is_set():

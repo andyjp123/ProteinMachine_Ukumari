@@ -1,3 +1,4 @@
+# Pruebas de estructura y comportamiento de los controles táctiles.
 """Pruebas opcionales del panel táctil contra el servidor virtual real.
 
 Requieren Playwright para Python y Chromium (del sistema o de Playwright).
@@ -123,7 +124,7 @@ class AdminTouchTest(unittest.TestCase):
         self.edit("speed", ["clear", "2", "0", "0", "back", "5"])
         expect(self.page.locator("#speed")).to_have_value("205")
         self.assertEqual(self.device.pwm, 135)
-        self.assertFalse(any(a in ("calibrar","velocidad") for a, _ in self.device.actions))
+        self.assertFalse(any(a in ("calibrar", "velocidad") for a, _ in self.device.actions))
         self.assertFalse(self.errors)
 
     def test_stop_visible_y_caducidad_real(self):

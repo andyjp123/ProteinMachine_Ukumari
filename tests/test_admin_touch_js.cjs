@@ -1,3 +1,4 @@
+// Pruebas de interacción táctil, sondeo, STOP, sesión y temperatura.
 // Prueba determinista del JS de la interfaz sin Chromium ni dependencias npm.
 // El servidor HTTP real y la caducidad de sesión se prueban en test_admin_web.py;
 // test_admin_touch.py verifica la integración completa con Chromium, si existe.
@@ -8,123 +9,148 @@ const vm = require("node:vm");
 
 const elements = new Map(), timers = [], requests = [];
 function element(id) {
-    if (!elements.has(id)) {
-        const el = {
+  if (!elements.has(id)) {
+    const el = {
             id, value: "", hidden: false, disabled: false, inert: false,
             textContent: "", selectionStart: 0, selectionEnd: 0,
             dataset: {}, listeners: {}, step: "", min: "", max: "",
-            addEventListener(type, f) { this.listeners[type] = f; },
-            append() {}, focus() {}, select() { this.setSelectionRange(0,this.value.length); },
-            setSelectionRange(a,b) { this.selectionStart=a; this.selectionEnd=b; },
-            closest() {return {childNodes:[{textContent:"Parámetro"}]};},
-            querySelector(selector) {return element(selector);},
-            cloneNode() {return {value:"", validity:{valid:true}};},
+            addEventListener(type, f) {
+      this.listeners[type] = f;
+    },
+            append() {}, focus() {}, select() {
+      this.setSelectionRange(0, this.value.length);
+    },
+            setSelectionRange(a, b) {
+      this.selectionStart = a;
+      this.selectionEnd = b;
+    },
+            closest() {
+      return {childNodes:[{textContent:"Parámetro"}]};
+    },
+            querySelector(selector) {
+      return element(selector);
+    },
+            cloneNode() {
+      return {value:"", validity:{valid:true}};
+    },
         };
-        elements.set(id,el);
-    }
-    return elements.get(id);
+    elements.set(id, el);
+  }
+  return elements.get(id);
 }
-const buttons = ["calibrar","tara","armar","velocidad"].map(action=>{
-    const el=element(action);el.dataset.action=action;return el;
+const buttons = ["calibrar", "tara", "armar", "velocidad"].map(action=>{
+  const el=element(action);
+  el.dataset.action = action;
+  return el;
 });
-const factor=element("factor");factor.step="any";
-const speed=element("speed");speed.min="1";speed.max="255";speed.value="135";
+const factor=element("factor");
+factor.step = "any";
+const speed=element("speed");
+speed.min = "1";
+speed.max = "255";
+speed.value = "135";
 const document={
     getElementById:element,
-    createElement:()=>element("dynamic"+elements.size),
-    querySelectorAll:selector=>selector==="[data-action]"?buttons:[factor,speed],
+    createElement:()=>element("dynamic" + elements.size),
+    querySelectorAll:selector=>selector === "[data-action]"?buttons:[factor, speed],
     addEventListener(){}
 };
 const sandbox = vm.createContext({
     document, window:{addEventListener(){}}, console,
-    setTimeout(fn){timers.push(fn);return timers.length;}, clearTimeout(){},
+    setTimeout(fn){
+  timers.push(fn);
+  return timers.length;
+}, clearTimeout(){},
     async fetch(url, options){
-        requests.push({url, method:options.method, data:options.body&&JSON.parse(options.body)});
-        if(sandbox.expired)return {ok:false,status:401,json:async()=>({error:"Sesión no válida."})};
-        return {ok:true,status:200,json:async()=>({conectado:true})};
-    },
+  requests.push({url, method:options.method, data:options.body && JSON.parse(options.body)});
+  if(sandbox.expired)return {ok:false, status:401, json:async()=>({error:"Sesión no válida."})};
+  return {ok:true, status:200, json:async()=>({conectado:true})};
+},
 });
-const source=fs.readFileSync(path.join(__dirname,"../dosificadora/web/static/admin.js"),"utf8");
-vm.runInContext(source,sandbox);
-const run=code=>vm.runInContext(code,sandbox);
+const source=fs.readFileSync(path.join(__dirname, "../dosificadora/web/static/admin.js"), "utf8");
+vm.runInContext(source, sandbox);
+const run=code=>vm.runInContext(code, sandbox);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 (async()=>{
-    run('token="test-session";last={conectado:true};render=d=>{last=d;};');
-    element("factor").value="224";
-    // Abrir la confirmación sin ninguna petición de acción.
-    element("calibrar").listeners.click();
-    assert.equal(element("confirmPanel").hidden,false);
-    assert.equal(element("dashboard").inert,true);
-    assert.equal(requests.length,0);
+  run('token="test-session";last={conectado:true};render=d=>{last=d;};');
+  element("factor").value = "224";
+  // Abrir la confirmación sin ninguna petición de acción.
+  element("calibrar").listeners.click();
+  assert.equal(element("confirmPanel").hidden, false);
+  assert.equal(element("dashboard").inert, true);
+  assert.equal(requests.length, 0);
 
-    // El sondeo sigue avanzando mientras la confirmación está abierta.
-    await run("poll()");
-    for(let i=0;i<30;i++)await timers.shift()();
-    assert.equal(requests.filter(r=>r.url.endsWith("/estado")).length,31);
-    assert.equal(requests.filter(r=>r.url.endsWith("/accion")).length,0);
-    assert.equal(element("confirmPanel").hidden,false);
+  // El sondeo sigue avanzando mientras la confirmación está abierta.
+  await run("poll()");
+  for(let i=0;i < 30;i++)await timers.shift()();
+  assert.equal(requests.filter(r=>r.url.endsWith("/estado")).length, 31);
+  assert.equal(requests.filter(r=>r.url.endsWith("/accion")).length, 0);
+  assert.equal(element("confirmPanel").hidden, false);
 
-    element("confirmAccept").listeners.click();
-    await tick();
-    assert.deepEqual(requests.at(-1).data,{accion:"calibrar",factor:224,confirmar:true});
-    assert.equal(element("touchOverlay").hidden,true);
-    // Doble pulsación sobre una confirmación ya cerrada no repite la orden.
-    const count=requests.length;
-    element("confirmAccept").listeners.click();
-    assert.equal(requests.length,count);
+  element("confirmAccept").listeners.click();
+  await tick();
+  assert.deepEqual(requests.at(-1).data, {accion:"calibrar", factor:224, confirmar:true});
+  assert.equal(element("touchOverlay").hidden, true);
+  // Doble pulsación sobre una confirmación ya cerrada no repite la orden.
+  const count=requests.length;
+  element("confirmAccept").listeners.click();
+  assert.equal(requests.length, count);
 
-    element("tara").listeners.click();
-    element("confirmCancel").listeners.click();
-    assert.equal(requests.length,count);
-    assert.equal(element("dashboard").inert,false);
+  element("tara").listeners.click();
+  element("confirmCancel").listeners.click();
+  assert.equal(requests.length, count);
+  assert.equal(element("dashboard").inert, false);
 
-    // El teclado acepta decimales y signo sin enviar operación alguna.
-    factor.listeners.click();
-    for(const key of ["clear","2","2","4","decimal","5","sign"])
-        run("keyDraft("+JSON.stringify(key)+")");
-    assert.equal(element("numberDraft").value,"-224.5");
-    assert.equal(factor.value,"224");
-    element("numberAccept").listeners.click();
-    assert.equal(factor.value,"-224.5");
-    assert.equal(requests.length,count);
+  // El teclado acepta decimales y signo sin enviar operación alguna.
+  factor.listeners.click();
+  for(const key of ["clear", "2", "2", "4", "decimal", "5", "sign"])
+        run("keyDraft(" + JSON.stringify(key) + ")");
+  assert.equal(element("numberDraft").value, "-224.5");
+  assert.equal(factor.value, "224");
+  element("numberAccept").listeners.click();
+  assert.equal(factor.value, "-224.5");
+  assert.equal(requests.length, count);
 
-    speed.listeners.click();
-    assert.equal(element('[data-number-key="decimal"]').disabled,true);
-    assert.equal(element('[data-number-key="sign"]').disabled,true);
-    run('keyDraft("clear");keyDraft("2");keyDraft("0");keyDraft("5");');
-    element("numberCancel").listeners.click();
-    assert.equal(speed.value,"135");
+  speed.listeners.click();
+  assert.equal(element('[data-number-key="decimal"]').disabled, true);
+  assert.equal(element('[data-number-key="sign"]').disabled, true);
+  run('keyDraft("clear");keyDraft("2");keyDraft("0");keyDraft("5");');
+  element("numberCancel").listeners.click();
+  assert.equal(speed.value, "135");
 
-    // STOP sigue operativo y descarta la operación pendiente.
-    element("armar").listeners.click();
-    element("stop").listeners.click();
-    await tick();
-    assert.equal(element("confirmPanel").hidden,true);
-    assert.deepEqual(requests.at(-1).data,{accion:"stop"});
+  // STOP sigue operativo y descarta la operación pendiente.
+  element("armar").listeners.click();
+  element("stop").listeners.click();
+  await tick();
+  assert.equal(element("confirmPanel").hidden, true);
+  assert.deepEqual(requests.at(-1).data, {accion:"stop"});
 
-    // El PIN permanece en su campo y los botones de borrado funcionan.
-    const pin=element("pin");
-    const key=k=>element("pinPad").listeners.click({target:{closest:()=>({dataset:{pinKey:k}})}});
-    for(const k of ["1","2","3","back","4"])key(k);
-    assert.equal(pin.value,"124");
-    key("clear");
-    assert.equal(pin.value,"");
+  // El PIN permanece en su campo y los botones de borrado funcionan.
+  const pin=element("pin");
+  const key=k=>element("pinPad").listeners.click({target:{closest:()=>({dataset:{pinKey:k}})}});
+  for(const k of ["1", "2", "3", "back", "4"])key(k);
+  assert.equal(pin.value, "124");
+  key("clear");
+  assert.equal(pin.value, "");
 
-    // Si el servidor invalida la sesión, se cierra la ventana sin ejecutar ARM.
-    element("armar").listeners.click();
-    sandbox.expired=true;
-    await run("poll()");
-    assert.equal(element("confirmPanel").hidden,true);
-    assert.equal(element("login").hidden,false);
-    assert.equal(run("token"),"");
-    assert.equal(requests.filter(r=>r.data?.accion==="armar").length,0);
-    // La temperatura real incluso puede ser cero; los errores no son cero.
-    run('renderTemperatura({origen:"raspberry",sensores:[{estado:"ok",temperatura_c:0,id:"28-000000000001"},{estado:"sin_actualizar",temperatura_c:25}]})');
-    assert.equal(element("tempValue1").textContent,"0.0");
-    assert.equal(element("tempValue2").textContent,"—");
-    assert.equal(element("tempStatus2").textContent,"Lectura caducada");
-    run('renderTemperatura(null)');
-    assert.equal(element("tempValue1").textContent,"—");
-    console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión y temperaturas");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+  // Si el servidor invalida la sesión, se cierra la ventana sin ejecutar ARM.
+  element("armar").listeners.click();
+  sandbox.expired = true;
+  await run("poll()");
+  assert.equal(element("confirmPanel").hidden, true);
+  assert.equal(element("login").hidden, false);
+  assert.equal(run("token"), "");
+  assert.equal(requests.filter(r=>r.data?.accion === "armar").length, 0);
+  // La temperatura real incluso puede ser cero; los errores no son cero.
+  run('renderTemperatura({origen:"raspberry",sensores:[{estado:"ok",temperatura_c:0,id:"28-000000000001"},{estado:"sin_actualizar",temperatura_c:25}]})');
+  assert.equal(element("tempValue1").textContent, "0.0");
+  assert.equal(element("tempValue2").textContent, "—");
+  assert.equal(element("tempStatus2").textContent, "Lectura caducada");
+  run('renderTemperatura(null)');
+  assert.equal(element("tempValue1").textContent, "—");
+  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión y temperaturas");
+})().catch(error=>{
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -4,6 +4,7 @@ from typing import Protocol
 from .recetas import Estacion
 
 
+# Contrato de transporte para secuencias de preparación independientes de la interfaz.
 class CarroCiclo(Protocol):
     def confirmar(self, estacion: Estacion, tiempo_max_s: float) -> None:
         """Confirma mediante sensores que el carro está detenido en la estación."""
@@ -18,6 +19,7 @@ class CarroCiclo(Protocol):
         """Detiene el motor del carro. Puede ejecutarse más de una vez."""
 
 
+# Adaptador de órdenes del transporte: envía texto serie y mantiene el estado de sensores.
 class Carro:
     """Control serial del transporte y estado de los IR por estación."""
 
@@ -51,6 +53,7 @@ class Carro:
     def fijar_retorno(self, habilitado: bool) -> None:
         self._enviar("RETURN_ON" if habilitado else "RETURN_OFF")
 
+    # Acepta únicamente mensajes de posición reconocidos y actualiza las estaciones detectadas.
     def actualizar_sensores(self, linea: str) -> bool:
         if not linea.startswith("SENS:"):
             return False

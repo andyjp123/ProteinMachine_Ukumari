@@ -3,191 +3,359 @@
 #include <cstring>
 #include <set>
 #include "Arduino.h"
-uint32_t msNow=0,usNow=0,pulseCounts[70]={};
-int pins[70]={},pwmPins[70]={},pinModeValues[70]={};
-long hxRaw=0;bool hxReady=true;
+uint32_t msNow = 0, usNow = 0, pulseCounts[70] = {};
+int pins[70] = {}, pwmPins[70] = {}, pinModeValues[70] = {};
+long hxRaw = 0;
+bool hxReady = true;
 SerialMock Serial;
-void (*pinWatcher)()=nullptr;
+void(* pinWatcher)() = nullptr;
 #include "../../firmware/UkumariMega/UkumariMega.ino"
 
-void tick(unsigned ms=1){msNow+=ms;usNow+=ms*1000;loop();}
-void cmd(const char *s){Serial.send(s);while(Serial.available())tick();}
-void advance(uint32_t ms,bool ping=true){
-  uint32_t end=msNow+ms;
-  while(msNow<end){if(ping&&msNow%500==0)m.heartbeat();tick();}
+void tick(unsigned ms = 1) {
+  msNow += ms;
+  usNow += ms * 1000;
+  loop();
 }
-void station(byte est){
-  for(byte i=0;i<5;i++)pins[Pines::IR[i]]=HIGH;
-  if(est)pins[Pines::IR[est-1]]=LOW;
+void cmd(const char * s) {
+  Serial.send(s);
+  while (Serial.available()) tick();
+}
+void advance(uint32_t ms, bool ping = true) {
+  uint32_t end = msNow + ms;
+  while (msNow < end) {
+    if (ping && msNow % 500 == 0) m.heartbeat();
+    tick();
+  }
+}
+void station(byte est) {
+  for (byte i = 0; i < 5; i++) pins[Pines::IR[i]] = HIGH;
+  if (est) pins[Pines::IR[est - 1]] = LOW;
   advance(20);
 }
-void expectOff(){
-  assert(pins[Pines::BOMBA]==LOW);
-  assert(pwmPins[Pines::CARRO_PWM]==0);
-  assert(pins[Pines::ENABLE]==HIGH);
-  assert(pwmPins[Pines::AG_PWM]==0);
-  for(byte i=0;i<3;i++){assert(pins[Pines::AG_IN1[i]]==LOW);assert(pins[Pines::AG_IN2[i]]==LOW);assert(pins[Pines::STEP[i]]==LOW);}
+void expectOff() {
+  assert(pins[Pines::BOMBA] == LOW);
+  assert(pwmPins[Pines::CARRO_PWM] == 0);
+  assert(pins[Pines::ENABLE] == HIGH);
+  assert(pwmPins[Pines::AG_PWM] == 0);
+  for (byte i = 0; i < 3; i++) {
+    assert(pins[Pines::AG_IN1[i]] == LOW);
+    assert(pins[Pines::AG_IN2[i]] == LOW);
+    assert(pins[Pines::STEP[i]] == LOW);
+  }
 }
-void prep(){
+void prep() {
   m.stop();
-  hxReady=true;hxRaw=0;station(5);
-  cmd("DOSIF CAL 100");cmd("DOSIF TARE EMPTY");advance(2300);
-  assert(m.peso.tarado());assert(m.peso.estable());
-  hxRaw=11000;advance(1200);assert(m.presente());assert(m.peso.estable());
-  cmd("ARM");assert(m.armado);cmd("PING");
+  hxReady = true;
+  hxRaw = 0;
+  station(5);
+  cmd("DOSIF CAL 100");
+  cmd("DOSIF TARE EMPTY");
+  advance(2300);
+  assert(m.peso.tarado());
+  assert(m.peso.estable());
+  hxRaw = 11000;
+  advance(1200);
+  assert(m.presente());
+  assert(m.peso.estable());
+  cmd("ARM");
+  assert(m.armado);
+  cmd("PING");
 }
-void config(){
+void config() {
   cmd("DOSIF CONF 4 GIW 25 20 100 15 10 1 100 0 500 500 1");
   cmd("DOSIF CONF 3 TURNS 25 25 10 1 100 0 500 500 1");
   cmd("DOSIF CONF 2 TURNS 25 25 10 1 100 0 500 500 1");
-  assert(m.dosis.calibrada(0)&&m.dosis.calibrada(1)&&m.dosis.calibrada(2));
+  assert(m.dosis.calibrada(0) && m.dosis.calibrada(1) && m.dosis.calibrada(2));
 }
-void travel(byte target){assert(m.carro.estado==C_MOVIENDO);station(0);advance(200);station(target);}
-void finishDosis(byte c,long baseline){
-  advance(1200);assert(m.dosis.fase==D_FEED||m.dosis.fase==D_TAIL);
-  uint32_t end=msNow+20000;
-  uint32_t prev=m.dosis.eje.emitidos;
-  while(m.etapa==DOSIS&&msNow<end){
-    if(msNow%500==0)m.heartbeat();
-    if(m.dosis.eje.canal==c && m.dosis.eje.emitidos>=prev)
-       hxRaw=baseline+100L*m.dosis.eje.emitidos; // 1g por paso (solo planta de test)
+void travel(byte target) {
+  assert(m.carro.estado == C_MOVIENDO);
+  station(0);
+  advance(200);
+  station(target);
+}
+void finishDosis(byte c, long baseline) {
+  advance(1200);
+  assert(m.dosis.fase == D_FEED || m.dosis.fase == D_TAIL);
+  uint32_t end = msNow + 20000;
+  uint32_t prev = m.dosis.eje.emitidos;
+  while (m.etapa == DOSIS && msNow < end) {
+    if (msNow % 500 == 0) m.heartbeat();
+    if (m.dosis.eje.canal == c && m.dosis.eje.emitidos >= prev)
+    hxRaw = baseline + 100L * m.dosis.eje.emitidos; // 1g por paso (solo planta de test)
     tick();
   }
-  if(m.etapa==FALLO)std::cerr<<Serial.log<<"\n";
-  assert(m.etapa!=FALLO);
-  assert(m.etapa==MOV_POLVO||m.etapa==MOV_ENTREGA);
-  assert(hxRaw>=baseline+2400&&hxRaw<=baseline+2600);
+  if (m.etapa == FALLO) std::cerr << Serial.log << "\n";
+  assert(m.etapa != FALLO);
+  assert(m.etapa == MOV_POLVO || m.etapa == MOV_ENTREGA);
+  assert(hxRaw >= baseline + 2400 && hxRaw <= baseline + 2600);
 }
-int main(){
-  std::set<int> pinset;
-  auto add=[&](byte pin){assert(pinset.insert(pin).second);};
-  auto pwmPin=[](byte pin){return (pin>=2&&pin<=13)||(pin>=44&&pin<=46);};
-  for(byte i=0;i<3;i++){add(Pines::STEP[i]);add(Pines::DIR[i]);add(Pines::AG_IN1[i]);add(Pines::AG_IN2[i]);}
-  for(byte i=0;i<5;i++)add(Pines::IR[i]);
-  add(Pines::ENABLE);add(Pines::BOMBA);assert(Pines::BOMBA==33);
-  add(Pines::AG_PWM);assert(Pines::AG_PWM==44&&pwmPin(Pines::AG_PWM));
-  add(Pines::CARRO_PWM);assert(pwmPin(Pines::CARRO_PWM));add(Pines::CARRO_IN1);add(Pines::CARRO_IN2);
-  add(Pines::HX_DT);add(Pines::HX_SCK);
-  assert(Pines::CARRO_PWM==45&&Pines::CARRO_IN1==53&&Pines::CARRO_IN2==51);
-  const byte expected1[]={49,43,39},expected2[]={47,41,37},expectedIR[]={23,25,27,29,31};
-  for(byte i=0;i<3;i++){assert(Pines::AG_IN1[i]==expected1[i]);assert(Pines::AG_IN2[i]==expected2[i]);}
-  for(byte i=0;i<5;i++)assert(Pines::IR[i]==expectedIR[i]);
-  assert(Pines::HX_DT==36&&Pines::HX_SCK==38);
-  assert(pinset.count(42)==0&&pinset.count(48)==0);
-  std::cout<<"OK tabla shield; D8 y D44 compartidos intencionalmente\n";
-  for(int &p:pins)p=HIGH;
-  pins[Pines::IR[4]]=LOW;
-  setup();expectOff();assert(!m.armado);
-  if(!Pines::VERIFICADO){
-    cmd("ARM");cmd("FORWARD");cmd("DOSIF SELECT 4");cmd("DOSIF XRUN 0 1 5 10 200");
-    cmd("DOSIF TESTDC 2 100 1 500 200");cmd("DOSIF TESTSTEP 3 1 100 50 200");
-    advance(300);assert(Serial.log.find("ACT:0,0,0,0")!=std::string::npos);
-    expectOff();assert(!m.armado);std::cout<<"OK movimiento bloqueado si falta pinout o proteccion fija\n";return 0;
+int main() {
+  std::set < int > pinset;
+  auto add = [&](byte pin) {
+    assert(pinset.insert(pin).second);
+  };
+  auto pwmPin = [](byte pin) {
+    return (pin >= 2 && pin <= 13) || (pin >= 44 && pin <= 46);
+  };
+  for (byte i = 0; i < 3; i++) {
+    add(Pines::STEP[i]);
+    add(Pines::DIR[i]);
+    add(Pines::AG_IN1[i]);
+    add(Pines::AG_IN2[i]);
+  }
+  for (byte i = 0; i < 5; i++) add(Pines::IR[i]);
+  add(Pines::ENABLE);
+  add(Pines::BOMBA);
+  assert(Pines::BOMBA == 33);
+  add(Pines::AG_PWM);
+  assert(Pines::AG_PWM == 44 && pwmPin(Pines::AG_PWM));
+  add(Pines::CARRO_PWM);
+  assert(pwmPin(Pines::CARRO_PWM));
+  add(Pines::CARRO_IN1);
+  add(Pines::CARRO_IN2);
+  add(Pines::HX_DT);
+  add(Pines::HX_SCK);
+  assert(Pines::CARRO_PWM == 45 && Pines::CARRO_IN1 == 53 && Pines::CARRO_IN2 == 51);
+  const byte expected1[] = {49, 43, 39}, expected2[] = {47, 41, 37}, expectedIR[] = {23, 25, 27, 29, 31};
+  for (byte i = 0; i < 3; i++) {
+    assert(Pines::AG_IN1[i] == expected1[i]);
+    assert(Pines::AG_IN2[i] == expected2[i]);
+  }
+  for (byte i = 0; i < 5; i++) assert(Pines::IR[i] == expectedIR[i]);
+  assert(Pines::HX_DT == 36 && Pines::HX_SCK == 38);
+  assert(pinset.count(42) == 0 && pinset.count(48) == 0);
+  std::cout << "OK tabla shield; D8 y D44 compartidos intencionalmente\n";
+  for (int & p: pins) p = HIGH;
+  pins[Pines::IR[4]] = LOW;
+  setup();
+  expectOff();
+  assert(!m.armado);
+  if (!Pines::VERIFICADO) {
+    cmd("ARM");
+    cmd("FORWARD");
+    cmd("DOSIF SELECT 4");
+    cmd("DOSIF XRUN 0 1 5 10 200");
+    cmd("DOSIF TESTDC 2 100 1 500 200");
+    cmd("DOSIF TESTSTEP 3 1 100 50 200");
+    advance(300);
+    assert(Serial.log.find("ACT:0,0,0,0") != std::string::npos);
+    expectOff();
+    assert(!m.armado);
+    std::cout << "OK movimiento bloqueado si falta pinout o proteccion fija\n";
+    return 0;
   }
   // Vigilar cada escritura: nunca PWM común activo con dos direcciones
   // seleccionadas ni con un par de direcciones distinto de los esperados.
-  pinWatcher=[](){
-    if(pwmPins[Pines::AG_PWM]>0){
-      int activos=0;
-      for(byte i=0;i<3;i++){
-        int a=pins[Pines::AG_IN1[i]],b=pins[Pines::AG_IN2[i]];
-        if(a!=b)activos++;else assert(a==LOW&&b==LOW);
+  pinWatcher = []() {
+    if (pwmPins[Pines::AG_PWM] > 0) {
+      int activos = 0;
+      for (byte i = 0; i < 3; i++) {
+        int a = pins[Pines::AG_IN1[i]], b = pins[Pines::AG_IN2[i]];
+        if (a != b) activos++;
+        else assert(a == LOW && b == LOW);
       }
-      assert(activos==1);
+      assert(activos == 1);
     }
   };
   // Test directo de conmutación del controlador compartido (solo mock).
-  auto &ag=m.dosis.agitadores;
-  ag.set(0,1,120);assert(ag.canal==0&&pwmPins[44]==120&&pins[49]==HIGH&&pins[47]==LOW);
-  ag.set(1,1,150);assert(ag.canal==-1&&pwmPins[44]==0);
-  msNow+=199;usNow+=199000;ag.set(1,1,150);assert(ag.canal==-1);
-  msNow++;usNow+=1000;ag.set(1,1,150);assert(ag.canal==1&&pwmPins[44]==150&&pins[43]==HIGH&&pins[41]==LOW);
-  ag.set(1,-1,90);assert(ag.canal==-1&&pwmPins[44]==0);
-  msNow+=200;usNow+=200000;ag.set(1,-1,90);
-  assert(ag.canal==1&&pins[43]==LOW&&pins[41]==HIGH&&pwmPins[44]==90);
-  ag.stop();expectOff();
-  msNow+=200;usNow+=200000;ag.set(2,1,175);
-  assert(ag.canal==2&&pins[39]==HIGH&&pins[37]==LOW&&pwmPins[44]==175);
-  ag.stop();expectOff();
-  std::cout<<"OK D44 comun: seleccion X/Y/Z, inhibicion cruzada, pausa inversion, STOP\n";
+  auto & ag = m.dosis.agitadores;
+  ag.set(0, 1, 120);
+  assert(ag.canal == 0 && pwmPins[44] == 120 && pins[49] == HIGH && pins[47] == LOW);
+  ag.set(1, 1, 150);
+  assert(ag.canal == -1 && pwmPins[44] == 0);
+  msNow += 199;
+  usNow += 199000;
+  ag.set(1, 1, 150);
+  assert(ag.canal == -1);
+  msNow++;
+  usNow += 1000;
+  ag.set(1, 1, 150);
+  assert(ag.canal == 1 && pwmPins[44] == 150 && pins[43] == HIGH && pins[41] == LOW);
+  ag.set(1, -1, 90);
+  assert(ag.canal == -1 && pwmPins[44] == 0);
+  msNow += 200;
+  usNow += 200000;
+  ag.set(1, -1, 90);
+  assert(ag.canal == 1 && pins[43] == LOW && pins[41] == HIGH && pwmPins[44] == 90);
+  ag.stop();
+  expectOff();
+  msNow += 200;
+  usNow += 200000;
+  ag.set(2, 1, 175);
+  assert(ag.canal == 2 && pins[39] == HIGH && pins[37] == LOW && pwmPins[44] == 175);
+  ag.stop();
+  expectOff();
+  std::cout << "OK D44 comun: seleccion X/Y/Z, inhibicion cruzada, pausa inversion, STOP\n";
   // Los antiguos pines de puertas no se consultan ni se configuran.
-  assert(pinModeValues[42]==0&&pinModeValues[48]==0);
-  std::cout<<"OK sin entradas de puerta; doble validacion de configuracion\n";
+  assert(pinModeValues[42] == 0 && pinModeValues[48] == 0);
+  std::cout << "OK sin entradas de puerta; doble validacion de configuracion\n";
   prep();
   // No hay perfil, no puede bombear ni iniciar pedido.
-  cmd("RUN 4");assert(m.etapa==IDLE);expectOff();
+  cmd("RUN 4");
+  assert(m.etapa == IDLE);
+  expectOff();
   // Banco web: selección atómica, telemetría de salida y contador.
-  cmd("DOSIF TESTDC 2 100 -1 5000 200");advance(300);
-  assert(m.dosis.agitadores.canal==2&&m.dosis.agitadores.sentido==-1);
-  assert(Serial.log.find("ACT:1,0,0,0,2,100,-1,")!=std::string::npos);
-  cmd("DOSIF TESTSTEP 3 1 400 200 200");assert(!m.dosis.eje.activo); // ocupado
-  cmd("STOP");expectOff();prep();
-  cmd("DOSIF TESTSTEP 3 -1 400 200 200");advance(300);
-  assert(m.dosis.eje.activo&&m.dosis.eje.canal==1&&m.dosis.eje.sentido==-1);
-  assert(m.dosis.eje.emitidos>0&&pasosVuelta[1]==200);
-  assert(Serial.log.find(",1,1,-1,")!=std::string::npos);
-  assert(Serial.log.find("WEIGHT:1,")!=std::string::npos);
-  cmd("STOP");expectOff();prep();
-  std::cout<<"OK banco web: TESTDC/TESTSTEP atomicos, ACT/WEIGHT, STOP\n";
-  for(byte i=0;i<3;i++)pulseCounts[Pines::STEP[i]]=0;
-  config();cmd("RETURN_ON");
-  cmd("RUN 4 MILK");assert(m.etapa==IDLE);expectOff(); // combinación retirada
-  cmd("RUN 4");assert(m.etapa==AGUA);assert(pins[Pines::BOMBA]==HIGH);
-  hxRaw=36000;advance(6400);assert(m.etapa==MOV_POLVO);assert(pins[Pines::BOMBA]==LOW);
-  travel(4);assert(m.etapa==DOSIS);finishDosis(0,36000);assert(m.etapa==MOV_ENTREGA);
-  travel(1);assert(m.etapa==RECOGER);expectOff();
+  cmd("DOSIF TESTDC 2 100 -1 5000 200");
+  advance(300);
+  assert(m.dosis.agitadores.canal == 2 && m.dosis.agitadores.sentido == -1);
+  assert(Serial.log.find("ACT:1,0,0,0,2,100,-1,") != std::string::npos);
+  cmd("DOSIF TESTSTEP 3 1 400 200 200");
+  assert(!m.dosis.eje.activo); // ocupado
+  cmd("STOP");
+  expectOff();
+  prep();
+  cmd("DOSIF TESTSTEP 3 -1 400 200 200");
+  advance(300);
+  assert(m.dosis.eje.activo && m.dosis.eje.canal == 1 && m.dosis.eje.sentido == -1);
+  assert(m.dosis.eje.emitidos > 0 && pasosVuelta[1] == 200);
+  assert(Serial.log.find(",1,1,-1,") != std::string::npos);
+  assert(Serial.log.find("WEIGHT:1,") != std::string::npos);
+  cmd("STOP");
+  expectOff();
+  prep();
+  std::cout << "OK banco web: TESTDC/TESTSTEP atomicos, ACT/WEIGHT, STOP\n";
+  for (byte i = 0; i < 3; i++) pulseCounts[Pines::STEP[i]] = 0;
+  config();
+  cmd("RETURN_ON");
+  cmd("RUN 4 MILK");
+  assert(m.etapa == IDLE);
+  expectOff(); // combinación retirada
+  cmd("RUN 4");
+  assert(m.etapa == AGUA);
+  assert(pins[Pines::BOMBA] == HIGH);
+  hxRaw = 36000;
+  advance(6400);
+  assert(m.etapa == MOV_POLVO);
+  assert(pins[Pines::BOMBA] == LOW);
+  travel(4);
+  assert(m.etapa == DOSIS);
+  finishDosis(0, 36000);
+  assert(m.etapa == MOV_ENTREGA);
+  travel(1);
+  assert(m.etapa == RECOGER);
+  expectOff();
   // Sin retorno por tiempo: requiere retirar el vaso y masa baja estable.
-  advance(500);assert(m.etapa==RECOGER);
-  hxRaw=0;advance(1300);assert(m.etapa==RETORNO);
-  travel(5);assert(m.etapa==IDLE);expectOff();
-  assert(pulseCounts[Pines::STEP[0]]>0);
-  assert(pulseCounts[Pines::STEP[1]]==0&&pulseCounts[Pines::STEP[2]]==0);
-  std::cout<<"OK chocolate, solo agua, recoleccion y retorno\n";
+  advance(500);
+  assert(m.etapa == RECOGER);
+  hxRaw = 0;
+  advance(1300);
+  assert(m.etapa == RETORNO);
+  travel(5);
+  assert(m.etapa == IDLE);
+  expectOff();
+  assert(pulseCounts[Pines::STEP[0]] > 0);
+  assert(pulseCounts[Pines::STEP[1]] == 0 && pulseCounts[Pines::STEP[2]] == 0);
+  std::cout << "OK chocolate, solo agua, recoleccion y retorno\n";
 
   // Vainilla y fresa como pedidos independientes por vueltas.
-  prep();cmd("RETURN_OFF");cmd("RUN 3");assert(m.etapa==AGUA);
-  hxRaw=36000;advance(6400);travel(3);finishDosis(1,36000);assert(m.etapa==MOV_ENTREGA);
-  travel(1);assert(m.etapa==RECOGER);expectOff();assert(pulseCounts[Pines::STEP[1]]>0);
-  assert(pulseCounts[Pines::STEP[2]]==0);
-  prep();cmd("RUN 2");assert(m.etapa==AGUA);
-  hxRaw=36000;advance(6400);travel(2);finishDosis(2,36000);assert(m.etapa==MOV_ENTREGA);
-  travel(1);assert(m.etapa==RECOGER);expectOff();assert(pulseCounts[Pines::STEP[2]]>0);
-  std::cout<<"OK vainilla y fresa independientes, solo agua\n";
+  prep();
+  cmd("RETURN_OFF");
+  cmd("RUN 3");
+  assert(m.etapa == AGUA);
+  hxRaw = 36000;
+  advance(6400);
+  travel(3);
+  finishDosis(1, 36000);
+  assert(m.etapa == MOV_ENTREGA);
+  travel(1);
+  assert(m.etapa == RECOGER);
+  expectOff();
+  assert(pulseCounts[Pines::STEP[1]] > 0);
+  assert(pulseCounts[Pines::STEP[2]] == 0);
+  prep();
+  cmd("RUN 2");
+  assert(m.etapa == AGUA);
+  hxRaw = 36000;
+  advance(6400);
+  travel(2);
+  finishDosis(2, 36000);
+  assert(m.etapa == MOV_ENTREGA);
+  travel(1);
+  assert(m.etapa == RECOGER);
+  expectOff();
+  assert(pulseCounts[Pines::STEP[2]] > 0);
+  std::cout << "OK vainilla y fresa independientes, solo agua\n";
 
   // Conflicto de sensores IR durante bombeo.
-  prep();cmd("RUN 4");assert(m.etapa==AGUA);
-  pins[Pines::IR[0]]=LOW;advance(20);assert(m.etapa==FALLO);expectOff();
-  cmd("RUN 4");assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK conflicto IR y no rearme automatico\n";
+  prep();
+  cmd("RUN 4");
+  assert(m.etapa == AGUA);
+  pins[Pines::IR[0]] = LOW;
+  advance(20);
+  assert(m.etapa == FALLO);
+  expectOff();
+  cmd("RUN 4");
+  assert(m.etapa == FALLO);
+  expectOff();
+  std::cout << "OK conflicto IR y no rearme automatico\n";
 
   // Watchdog y paro global en banco.
-  prep();cmd("DOSIF SELECT 3");cmd("DOSIF XRUN 0 1 100 10 200");assert(m.banco.ocupado());
-  advance(3100,false);assert(m.etapa==FALLO);expectOff();
-  prep();cmd("DOSIF SELECT 2");cmd("DOSIF RUN 150 1 5000 500");assert(m.banco.ocupado());
-  cmd("RUN 4");assert(m.etapa==IDLE);assert(pins[Pines::BOMBA]==LOW);
-  cmd("STOP");expectOff();assert(!m.armado);
-  std::cout<<"OK watchdog, exclusividad y STOP global\n";
+  prep();
+  cmd("DOSIF SELECT 3");
+  cmd("DOSIF XRUN 0 1 100 10 200");
+  assert(m.banco.ocupado());
+  advance(3100, false);
+  assert(m.etapa == FALLO);
+  expectOff();
+  prep();
+  cmd("DOSIF SELECT 2");
+  cmd("DOSIF RUN 150 1 5000 500");
+  assert(m.banco.ocupado());
+  cmd("RUN 4");
+  assert(m.etapa == IDLE);
+  assert(pins[Pines::BOMBA] == LOW);
+  cmd("STOP");
+  expectOff();
+  assert(!m.armado);
+  std::cout << "OK watchdog, exclusividad y STOP global\n";
 
   // HX711 desconectado y vaso retirado durante pedido.
-  prep();cmd("RUN 4");hxReady=false;advance(450);assert(m.etapa==FALLO);expectOff();
-  prep();cmd("RUN 4");hxRaw=0;advance(200);assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK perdida de HX711 y vaso\n";
+  prep();
+  cmd("RUN 4");
+  hxReady = false;
+  advance(450);
+  assert(m.etapa == FALLO);
+  expectOff();
+  prep();
+  cmd("RUN 4");
+  hxRaw = 0;
+  advance(200);
+  assert(m.etapa == FALLO);
+  expectOff();
+  std::cout << "OK perdida de HX711 y vaso\n";
 
   // Perfil inválido no sobrescribe el perfil bueno; alimentación sin flujo no entrega.
-  prep();cmd("DOSIF CONF 4 GIW 25 30 10 0 10 1 100 0 500 500 1");
-  assert(m.dosis.perfiles[0].corte==20);
+  prep();
+  cmd("DOSIF CONF 4 GIW 25 30 10 0 10 1 100 0 500 500 1");
+  assert(m.dosis.perfiles[0].corte == 20);
   cmd("DOSIF CONF 4 GIW 25 20 10 0 10 1 100 0 500 500 1");
-  cmd("RUN 4");hxRaw=36000;advance(6400);travel(4);advance(4000);
-  assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK limite de alimentacion sin flujo y perfil invalido\n";
+  cmd("RUN 4");
+  hxRaw = 36000;
+  advance(6400);
+  travel(4);
+  advance(4000);
+  assert(m.etapa == FALLO);
+  expectOff();
+  std::cout << "OK limite de alimentacion sin flujo y perfil invalido\n";
 
   // Modo vueltas valida masa final y detiene si el resultado es insuficiente.
-  prep();cmd("RUN 3");hxRaw=36000;advance(6400);travel(3);advance(9000);
-  assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK vueltas sin masa objetivo no entregan\n";
+  prep();
+  cmd("RUN 3");
+  hxRaw = 36000;
+  advance(6400);
+  travel(3);
+  advance(9000);
+  assert(m.etapa == FALLO);
+  expectOff();
+  std::cout << "OK vueltas sin masa objetivo no entregan\n";
 
   // Sensor IR no alcanzado: límite 15 s de movimiento.
-  prep();cmd("FORWARD");station(0);advance(15500);assert(m.etapa==FALLO);expectOff();
-  std::cout<<"OK timeout de movimiento\n";
+  prep();
+  cmd("FORWARD");
+  station(0);
+  advance(15500);
+  assert(m.etapa == FALLO);
+  expectOff();
+  std::cout << "OK timeout de movimiento\n";
   return 0;
 }

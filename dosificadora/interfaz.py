@@ -2,7 +2,9 @@ import argparse
 import sys
 
 
+# Selecciona entre Tkinter, simulación web y conexión al Mega.
 def main() -> int:
+    # Opciones de arranque y selección explícita del modo de conexión.
     parser = argparse.ArgumentParser(description="Panel de la dosificadora UKUMARI")
     parser.add_argument(
         "--arduino-virtual", action="store_true",
@@ -16,6 +18,7 @@ def main() -> int:
     parser.add_argument("--mega-admin", metavar="PUERTO", help="Administrador web local del Mega V2 real (COM5 o /dev/ttyACM0)")
     parser.add_argument("--mega-unificado", metavar="PUERTO", help="Ventas + Stripe QR + /admin real sobre UkumariMega V2")
     args = parser.parse_args()
+    # Los modos físicos y la simulación son mutuamente excluyentes.
     if args.mega_admin and args.mega_unificado:
         parser.error("Usa solo uno: --mega-admin o --mega-unificado")
     if (args.mega_admin or args.mega_unificado) and (not args.web or args.arduino_virtual):
@@ -23,6 +26,7 @@ def main() -> int:
     if args.web and not (args.arduino_virtual or args.mega_admin or args.mega_unificado):
         parser.error("En la versión V2, --web requiere --arduino-virtual, --mega-admin PUERTO o --mega-unificado PUERTO.")
 
+    # El servidor web es una alternativa al panel original.
     if args.web:
         from .web.servidor import main as abrir_web
         return abrir_web(
@@ -34,6 +38,7 @@ def main() -> int:
             mega_unificado=bool(args.mega_unificado),
         )
 
+    # Mantener el arranque de la interfaz clásica Tkinter.
     try:
         from .interfaz_tk import main as abrir_panel
 

@@ -1,3 +1,4 @@
+# Punto de entrada del paquete cuando se ejecuta python -m dosificadora.
 import sys
 from pathlib import Path
 

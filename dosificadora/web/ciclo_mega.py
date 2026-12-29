@@ -19,6 +19,7 @@ ETAPA_WEB = {
 PASOS_HEARTBEAT = ("armando", "preparando", "recoger", "retorno")
 
 
+# Coordina una compra física mediante el mismo enlace serie del administrador.
 class CicloMega:
     def __init__(self, mega, checkout, *, stripe_modo="prueba", reloj=monotonic):
         self._lock = RLock()
@@ -54,6 +55,7 @@ class CicloMega:
         self._vio_actividad = False
         self._esperando_home = False
 
+    # Conservar los perfiles de las estaciones y delegar la telemetría habitual.
     def _al_recibir(self, linea):
         if linea.startswith("PROFILE "):
             partes = linea.split()
@@ -71,22 +73,27 @@ class CicloMega:
             self._ultimo_error = ""
         return self._orig_recibir(linea)
 
+    # Mantener el enlace activo durante las fases que requieren control del Mega.
     def necesita_heartbeat(self):
         return self.paso in PASOS_HEARTBEAT
 
+    # Incrementar la secuencia para que el cliente reconozca avisos nuevos.
     def _notificar(self, mensaje):
         self.aviso = mensaje
         self.aviso_seq += 1
 
+    # Registrar el instante de entrada solo al cambiar de etapa.
     def _etapa(self, nombre):
         if self.etapa != nombre:
             self.etapa = nombre
             self.inicio_etapa = self._reloj()
 
+    # Verificar que el perfil recibido sea reciente y esté configurado.
     def _perfil_listo(self, estacion):
         p = self.perfiles.get(estacion)
         return bool(p and self._reloj() - p["t"] < 3.0 and p["modo"] != 0)
 
+    # Revocar la autorización de movimiento; solicitar STOP cuando corresponde.
     def _desarmar(self, enviar_stop=True):
         self._mega.autorizado = False
         self._mega.arm_pendiente = False
@@ -96,6 +103,7 @@ class CicloMega:
             except (AccionInvalida, OSError, ValueError):
                 pass
 
+    # Centralizar el tratamiento de fallos del pedido.
     def _detener(self, mensaje, enviar_stop=True):
         self._desarmar(enviar_stop=enviar_stop)
         self.paso = "error"
@@ -103,6 +111,7 @@ class CicloMega:
         self._accion_tras_arm = ""
         self._esperando_home = False
 
+    # Restablecer los datos del pedido sin crear otro cobro.
     def _limpiar(self):
         self.paso = "inicio"
         self.pedido = None
@@ -114,6 +123,7 @@ class CicloMega:
         self._vio_actividad = False
         self._esperando_home = False
 
+    # Gestionar el cierre de una sesión de pago cancelada.
     def _cancelar_pago_activo(self):
         if self._pago is not None:
             op = self._pago
@@ -121,6 +131,7 @@ class CicloMega:
             op.cancelar()
             self._pagos_cerrando.append(op)
 
+    # Comprobar telemetría y condiciones antes de autorizar operaciones.
     def _requisitos(self, d, sabor=None, *, exigir_vaso=False, exigir_reposo=True):
         if self._mega.fallo:
             return ["Conexión serial perdida. Revisa el cable USB y reinicia el servidor."]
@@ -154,6 +165,7 @@ class CicloMega:
             faltan.append("Coloca el vaso sobre el carro (no detectado por HX711).")
         return faltan
 
+    # Consultar el estado de Checkout y avanzar según la respuesta.
     def _revisar_pago(self):
         pendientes = []
         for op in self._pagos_cerrando:
@@ -212,6 +224,7 @@ class CicloMega:
                     )
                     print(f"[STRIPE] Error al crear sesión: {detalle}", flush=True)
 
+    # Enviar la orden pendiente cuando llega la confirmación de armado.
     def _despachar_tras_arm(self, d):
         if self._accion_tras_arm == "run":
             faltan = self._requisitos(d, self.pedido["sabor"], exigir_vaso=True)
@@ -253,6 +266,7 @@ class CicloMega:
             self._ultimo_error = ""
             self.paso = "retorno"
 
+    # Separar la solicitud de armado del comando de movimiento.
     def _iniciar_arm_o_accion(self, d, accion):
         self._accion_tras_arm = accion
         self._ultimo_error = ""
@@ -268,6 +282,7 @@ class CicloMega:
         self._arm_inicio = self._reloj()
         self.paso = "armando"
 
+    # Avanzar la máquina de estados a partir de telemetría, plazos y eventos.
     def _actualizar(self):
         self._revisar_pago()
         if self.paso not in PASOS_HEARTBEAT:
@@ -329,10 +344,12 @@ class CicloMega:
                 elif self._reloj() - self._home_inicio > 3.0:
                     self._detener(self._ultimo_error or "El carro no llegó a la estación 5.")
 
+    # Actualizar el ciclo desde el bucle de sondeo del servidor.
     def tick(self):
         with self._lock:
             self._actualizar()
 
+    # Entregar la URL únicamente para el token del pedido activo.
     def qr_url_para(self, token):
         with self._lock:
             self._actualizar()
@@ -340,6 +357,7 @@ class CicloMega:
                 return self.qr_url
             return None
 
+    # Validar y aplicar las acciones enviadas por la interfaz de usuario.
     def ejecutar(self, accion, datos):
         with self._lock:
             self._actualizar()
@@ -401,6 +419,7 @@ class CicloMega:
                 raise AccionInvalida("Acción no disponible en modo UkumariMega.")
             return self.estado()
 
+    # Construir la vista serializable que consume la interfaz web.
     def estado(self):
         with self._lock:
             self._actualizar()
@@ -466,6 +485,7 @@ class CicloMega:
                 "sabores": SABORES,
             }
 
+    # Finalizar la coordinación del ciclo y restituir el receptor serie.
     def cerrar(self):
         with self._lock:
             self._cancelar_pago_activo()

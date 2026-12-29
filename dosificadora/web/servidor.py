@@ -18,6 +18,7 @@ from .ciclo import AccionInvalida, CicloWeb
 STATIC = Path(__file__).with_name("static")
 
 
+# Renderizar la URL de Checkout; usar SVG si no es posible generar PNG.
 def _generar_qr(url: str) -> tuple[bytes, str]:
     import qrcode
 
@@ -42,6 +43,7 @@ def _generar_qr(url: str) -> tuple[bytes, str]:
         return buf.getvalue(), "image/svg+xml"
 
 
+# Relaciona la API HTTP con el ciclo, la sesión administrativa y la temperatura.
 class ServidorWeb(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -115,6 +117,7 @@ class ServidorWeb(ThreadingHTTPServer):
         self._hilo = Thread(target=self._avance, daemon=True)
         self._hilo.start()
 
+    # Actualizar los dispositivos y la sesión de forma periódica.
     def _avance(self):
         while not self._detenido.wait(.1):
             with self.lock:
@@ -126,6 +129,7 @@ class ServidorWeb(ThreadingHTTPServer):
                 if self.ciclo:
                     self.ciclo.tick()
 
+    # Detener el sondeo y cerrar los recursos antes de cerrar el servidor.
     def server_close(self):
         self._detenido.set()
         if hasattr(self, "_hilo"):
@@ -139,6 +143,7 @@ class ServidorWeb(ThreadingHTTPServer):
         super().server_close()
 
 
+# Rutas del cliente web y de la API local.
 class Manejador(BaseHTTPRequestHandler):
     def _respuesta(self, contenido, tipo, codigo=200):
         self.send_response(codigo)
@@ -153,9 +158,11 @@ class Manejador(BaseHTTPRequestHandler):
     def _json(self, obj, codigo=200):
         self._respuesta(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", codigo)
 
+    # Extraer la credencial de sesión de la petición.
     def _token(self):
         return self.headers.get("Authorization", "").removeprefix("Bearer ")
 
+    # Comprobar el origen de las solicitudes del navegador.
     def _origen(self):
         host = self.headers.get("Host", "")
         if (self.server.real or self.server.mega_unificado) and host not in (
@@ -166,6 +173,7 @@ class Manejador(BaseHTTPRequestHandler):
         origen = self.headers.get("Origin")
         return not origen or (urlsplit(origen).scheme == "http" and urlsplit(origen).netloc == host)
 
+    # Servir recursos, telemetría y el QR de un pedido.
     def do_GET(self):
         partes = urlsplit(self.path)
         ruta = partes.path
@@ -237,6 +245,7 @@ class Manejador(BaseHTTPRequestHandler):
         tipo = mimetypes.guess_type(archivo.name)[0] or "application/octet-stream"
         return self._respuesta(archivo.read_bytes(), tipo + ("; charset=utf-8" if tipo.startswith("text/") else ""))
 
+    # Recibir acciones, validar las sesiones y coordinar el acceso al Mega.
     def do_POST(self):
         ruta = urlsplit(self.path).path
         if ruta not in ("/api/accion", "/api/admin/login", "/api/admin/accion", "/api/admin/salir"):
@@ -288,6 +297,7 @@ class Manejador(BaseHTTPRequestHandler):
             super().log_message(formato, *args)
 
 
+# Arrancar el servidor y, opcionalmente, abrir el navegador.
 def main(
     host="127.0.0.1",
     port=8765,

@@ -4,6 +4,7 @@ from .pesaje import Balanza, leer_masa_g
 from .recetas import Estacion
 
 
+# Contrato de los actuadores que permite probar el algoritmo sin una interfaz específica.
 class Dispensador(Protocol):
     def pulso(self, estacion: Estacion, tiempo_max_s: float) -> None:
         """Dispensa un pulso y termina con las salidas de dosificación apagadas."""
@@ -12,6 +13,7 @@ class Dispensador(Protocol):
         """Desactiva agua, tornillo y agitador. Puede ejecutarse más de una vez."""
 
 
+# Control genérico por pulsos: compara la ganancia de masa con objetivo y tolerancia bajo un plazo máximo.
 def dosificar(
     dispensador: Dispensador,
     balanza: Balanza,

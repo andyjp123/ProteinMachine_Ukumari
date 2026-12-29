@@ -1,3 +1,4 @@
+// Sketch histórico de banda y bomba. Mantener separado del firmware integrado Mega V3.
 /*
   BANDA TRANSPORTADORA + BOMBA DE AGUA EN ESTACIÓN 5
   Flujo: Estación 5 (Bomba 6,4s) -> [4, 3 o 2] -> Estación 1 -> Regreso a 5

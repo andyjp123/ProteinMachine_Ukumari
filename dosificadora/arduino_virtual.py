@@ -15,6 +15,7 @@ PWM_INICIAL = 135
 VIAJE_ESTACION_MS = 500
 
 
+# Estados del transporte simulado, equivalentes al protocolo del firmware original.
 class EstadoProceso(Enum):
     IDLE = auto()
     HOMING = auto()
@@ -27,6 +28,7 @@ class EstadoProceso(Enum):
     MANUAL = auto()
 
 
+# Emula un puerto serie de Arduino sin hardware; genera eventos de sensores, bomba y transporte.
 class PuertoArduinoVirtual:
     """Emula el firmware de la carpeta firmware/arduino_control por puerto serie."""
 
@@ -57,6 +59,7 @@ class PuertoArduinoVirtual:
     def _sensor(self, estacion: int) -> bool:
         return abs(self._posicion - estacion) <= 0.04
 
+    # Publica los cinco sensores IR en el formato serie esperado por la interfaz.
     def _telemetria(self) -> None:
         self._emitir("SENS:" + ",".join(str(int(self._sensor(n))) for n in range(1, 6)))
         self._ultimo_telemetria = self._ahora
@@ -82,6 +85,7 @@ class PuertoArduinoVirtual:
         self._cambiar_estado(EstadoProceso.IDLE)
         self._emitir("Sistema detenido manualmente (Motor y Bomba OFF)")
 
+    # Reserva el movimiento hacia una estación y configura la dirección del carro virtual.
     def _mover(self, estado: EstadoProceso, destino: int, direccion: int) -> None:
         self._cambiar_estado(estado)
         self._destino = destino
@@ -95,7 +99,7 @@ class PuertoArduinoVirtual:
         self._cambiar_estado(EstadoProceso.BOMBEO)
         self._emitir(mensaje)
 
-    def _inicio(self, estacion: int | None = None) -> None:
+    def _inicio(self, estacion: int | None=None) -> None:
         self._cancelar_bomba()
         self._seleccion = estacion
         if self._sensor(5):
@@ -122,6 +126,7 @@ class PuertoArduinoVirtual:
             self._emitir("Manual: Avanzando hacia 1" if destino == 1
                          else "Manual: Regresando hacia 5")
 
+    # Aplica la transición del ciclo correspondiente a la estación alcanzada.
     def _llegada(self) -> None:
         estado = self._estado
         estacion = self._destino
@@ -143,6 +148,7 @@ class PuertoArduinoVirtual:
             else:
                 self._emitir(f"LISTO: Objeto en Estacion {estacion}")
 
+    # Actualiza la posición y la rampa de velocidad según el tiempo transcurrido.
     def _avanzar_motor(self) -> None:
         if self._ahora - self._inicio_estado >= LIMITE_MOVIMIENTO_MS:
             self._detener()
@@ -182,6 +188,7 @@ class PuertoArduinoVirtual:
             self._bomba_manual = None
             self._emitir("Bomba apagada (prueba manual finalizada).")
 
+    # Avanza la simulación hasta el instante actual antes de atender una lectura o escritura.
     def _actualizar(self) -> None:
         limite = round(monotonic() * 1000)
         while self._ahora < limite:
@@ -206,6 +213,7 @@ class PuertoArduinoVirtual:
         del self._entrada[:cantidad]
         return datos
 
+    # Interpreta comandos de transporte y delega DOSIF a la planta de dosificación simulada.
     def _procesar(self, comando: str) -> None:
         ocupado = self._estado is not EstadoProceso.IDLE or self._bomba_manual is not None
         if comando.startswith("DOSIF "):
@@ -269,6 +277,7 @@ class PuertoArduinoVirtual:
         self._comando.clear()
 
 
+# Adaptador de ConexionSerial que entrega un puerto virtual en lugar de un dispositivo USB.
 class ConexionArduinoVirtual(ConexionSerial):
     @staticmethod
     def listar_puertos() -> list[str]:

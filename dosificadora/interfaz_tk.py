@@ -45,6 +45,7 @@ BORDER_COLOR = "#C8D6CE"     # Borde sutil
 
 
 
+# Interfaz de escritorio original; mantiene las vistas de cliente y mantenimiento.
 class BandaDualApp:
     def __init__(self, root, *, arduino_virtual=False):
         self.root = root
@@ -124,6 +125,7 @@ class BandaDualApp:
         self.admin_frame.pack(fill="both", expand=True)
         self.current_view = "ADMIN"
 
+    # Solicita el PIN de administrador antes de cambiar a la vista de mantenimiento.
     def open_pin_dialog(self):
         dialog = tk.Toplevel(self.root)
         dialog.title("Acceso Administrador")
@@ -200,7 +202,7 @@ class BandaDualApp:
                 cmd = verify_pin
                 bg_btn, fg_btn = PRIMARY, "white"
             else:
-                cmd = lambda d=text: press_digit(d)
+                cmd = lambda d = text: press_digit(d)
                 bg_btn, fg_btn = NEON_SOFT, PRIMARY_DARK
 
             tk.Button(
@@ -363,6 +365,7 @@ class BandaDualApp:
             command=self.carro.detener
         ).pack(side="right", expand=True, fill="x", padx=(10, 0))
 
+    # Valida la selección de estación y prepara la solicitud de pago.
     def handle_station_click(self, estacion):
         if self.pago is not None or self.cerrando:
             return
@@ -458,9 +461,11 @@ class BandaDualApp:
         self.pago.iniciar()
         self.root.after(100, revisar_pago)
 
+    # Inicia el pedido y coordina la operación de pago con el flujo de transporte.
     def iniciar_pedido(self, estacion):
         return self.carro.iniciar_pedido(estacion)
 
+    # Procesa el resultado del pago antes de autorizar un pedido o cancelar su preparación.
     def finalizar_pago(self, estacion, sesion_id, estado, detalle_error="", *, cancelado):
         if estado is EstadoPago.PAGADO:
             self.write_terminal(f"Pago confirmado ({PRODUCTOS[estacion].precio}). Sesión {sesion_id}")
@@ -495,129 +500,130 @@ class BandaDualApp:
     def build_admin_ui(self):
         # Cabecera y conexión compactas; dejan altura útil a las cuatro pestañas.
         style = ttk.Style(self.root)
-        style.configure("Admin.TNotebook", background=BG_MAIN, borderwidth=0, tabmargins=(0,0,0,0))
-        style.configure("Admin.TNotebook.Tab", font=("Arial",11,"bold"), padding=(16,8),
+        style.configure("Admin.TNotebook", background=BG_MAIN, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("Admin.TNotebook.Tab", font=("Arial", 11, "bold"), padding=(16, 8),
                         foreground=TEXT_MUTED, background="#E1E9E2")
-        style.map("Admin.TNotebook.Tab", foreground=[("selected",PRIMARY_DARK)],
-                  background=[("selected",BG_CARD),("active",NEON_SOFT)])
-        style.configure("Admin.TCombobox", padding=(4,3))
+        style.map("Admin.TNotebook.Tab", foreground=[("selected", PRIMARY_DARK)],
+                  background=[("selected", BG_CARD), ("active", NEON_SOFT)])
+        style.configure("Admin.TCombobox", padding=(4, 3))
 
-        header = tk.Frame(self.admin_frame,bg=HEADER_DARK,height=46)
+        header = tk.Frame(self.admin_frame, bg=HEADER_DARK, height=46)
         header.pack(fill="x")
         header.pack_propagate(False)
-        brand = tk.Frame(header,bg=HEADER_DARK)
-        brand.pack(side="left",padx=12)
-        tk.Label(brand,text=COMPANY_NAME,font=("Arial",14,"bold"),bg=HEADER_DARK,
+        brand = tk.Frame(header, bg=HEADER_DARK)
+        brand.pack(side="left", padx=12)
+        tk.Label(brand, text=COMPANY_NAME, font=("Arial", 14, "bold"), bg=HEADER_DARK,
                  fg=NEON_GREEN).pack(side="left")
-        tk.Label(brand,text="  /  Administrador",font=("Arial",11),bg=HEADER_DARK,
+        tk.Label(brand, text="  /  Administrador", font=("Arial", 11), bg=HEADER_DARK,
                  fg="#E5EEE6").pack(side="left")
-        tk.Button(header,text="← Usuario",command=self.show_user_view,
-                  font=("Arial",10,"bold"),bg=BG_CARD,fg=HEADER_DARK,padx=10,pady=5,
-                  relief="flat",cursor="hand2").pack(side="right",padx=(6,10))
-        tk.Button(header,text="■ DETENER TODO",command=self.carro.detener,
-                  font=("Arial",11,"bold"),bg=DANGER,fg="white",activebackground="#991B1B",
-                  activeforeground="white",relief="flat",padx=12,pady=5,
+        tk.Button(header, text="← Usuario", command=self.show_user_view,
+                  font=("Arial", 10, "bold"), bg=BG_CARD, fg=HEADER_DARK, padx=10, pady=5,
+                  relief="flat", cursor="hand2").pack(side="right", padx=(6, 10))
+        tk.Button(header, text="■ DETENER TODO", command=self.carro.detener,
+                  font=("Arial", 11, "bold"), bg=DANGER, fg="white", activebackground="#991B1B",
+                  activeforeground="white", relief="flat", padx=12, pady=5,
                   cursor="hand2").pack(side="right")
 
         # Un estado inequívoco y una única barra de conexión, sin panel adicional.
-        conn = tk.Frame(self.admin_frame,bg=BG_CARD,highlightthickness=1,highlightbackground=BORDER_COLOR)
-        conn.pack(fill="x",padx=8,pady=(7,6))
-        tk.Label(conn,text="Puerto",bg=BG_CARD,fg=TEXT_DARK,font=("Arial",10,"bold")).grid(
-            row=0,column=0,padx=(8,4),pady=4)
-        self.port_box = ttk.Combobox(conn,state="readonly",width=13,style="Admin.TCombobox")
-        self.port_box.grid(row=0,column=1,padx=3,pady=4)
-        tk.Button(conn,text="Buscar",command=self.refresh_ports,bg=NEON_SOFT,fg=PRIMARY_DARK,
-                  font=("Arial",10,"bold"),relief="flat",padx=8,pady=4).grid(row=0,column=2,padx=3)
-        self.connect_btn = tk.Button(conn,text="Conectar",command=self.toggle_connection,bg=PRIMARY,
-                                     fg="white",font=("Arial",10,"bold"),relief="flat",padx=8,pady=4)
-        self.connect_btn.grid(row=0,column=3,padx=3)
-        self.connection_status = tk.Label(conn,text="Desconectado",bg=BG_CARD,fg=TEXT_MUTED,
-                                          font=("Arial",10,"bold"),anchor="w")
-        self.connection_status.grid(row=0,column=4,sticky="ew",padx=8)
-        conn.columnconfigure(4,weight=1)
-        ttk.Checkbutton(conn,text="Cobro QR",variable=self.stripe_enabled_var).grid(row=0,column=5,padx=(4,9))
+        conn = tk.Frame(self.admin_frame, bg=BG_CARD, highlightthickness=1, highlightbackground=BORDER_COLOR)
+        conn.pack(fill="x", padx=8, pady=(7, 6))
+        tk.Label(conn, text="Puerto", bg=BG_CARD, fg=TEXT_DARK, font=("Arial", 10, "bold")).grid(
+            row=0, column=0, padx=(8, 4), pady=4)
+        self.port_box = ttk.Combobox(conn, state="readonly", width=13, style="Admin.TCombobox")
+        self.port_box.grid(row=0, column=1, padx=3, pady=4)
+        tk.Button(conn, text="Buscar", command=self.refresh_ports, bg=NEON_SOFT, fg=PRIMARY_DARK,
+                  font=("Arial", 10, "bold"), relief="flat", padx=8, pady=4).grid(row=0, column=2, padx=3)
+        self.connect_btn = tk.Button(conn, text="Conectar", command=self.toggle_connection, bg=PRIMARY,
+                                     fg="white", font=("Arial", 10, "bold"), relief="flat", padx=8, pady=4)
+        self.connect_btn.grid(row=0, column=3, padx=3)
+        self.connection_status = tk.Label(conn, text="Desconectado", bg=BG_CARD, fg=TEXT_MUTED,
+                                          font=("Arial", 10, "bold"), anchor="w")
+        self.connection_status.grid(row=0, column=4, sticky="ew", padx=8)
+        conn.columnconfigure(4, weight=1)
+        ttk.Checkbutton(conn, text="Cobro QR", variable=self.stripe_enabled_var).grid(row=0, column=5, padx=(4, 9))
 
-        notebook = ttk.Notebook(self.admin_frame,style="Admin.TNotebook")
-        notebook.pack(fill="both",expand=True,padx=8,pady=(0,5))
-        banda_tab = tk.Frame(notebook,bg=BG_MAIN)
-        notebook.add(banda_tab,text="Banda y agua")
+        notebook = ttk.Notebook(self.admin_frame, style="Admin.TNotebook")
+        notebook.pack(fill="both", expand=True, padx=8, pady=(0, 5))
+        banda_tab = tk.Frame(notebook, bg=BG_MAIN)
+        notebook.add(banda_tab, text="Banda y agua")
 
         # Las cinco estaciones se reparten el ancho disponible, sin exigir un ancho fijo.
-        stations = tk.Frame(banda_tab,bg=BG_MAIN)
-        stations.pack(fill="x",padx=8,pady=(8,6))
+        stations = tk.Frame(banda_tab, bg=BG_MAIN)
+        stations.pack(fill="x", padx=8, pady=(8, 6))
         self.sensor_widgets = {}
-        for col,(st_num,title) in enumerate(((5,"5 · Agua"),(4,"4 · Preparación"),
-                                              (3,"3 · Preparación"),(2,"2 · Preparación"),
-                                              (1,"1 · Entrega"))):
-            stations.columnconfigure(col,weight=1,uniform="estaciones")
-            lbl=tk.Label(stations,text=f"{title}\n—",bg="#E4EAE5",fg=TEXT_MUTED,
-                         font=("Arial",10,"bold"),pady=9,anchor="center",
-                         highlightthickness=1,highlightbackground=BORDER_COLOR)
-            lbl.grid(row=0,column=col,sticky="nsew",padx=(0,5 if col<4 else 0))
-            self.sensor_widgets[st_num]=(lbl,title)
+        for col, (st_num, title) in enumerate(((5, "5 · Agua"), (4, "4 · Preparación"),
+                                              (3, "3 · Preparación"), (2, "2 · Preparación"),
+                                              (1, "1 · Entrega"))):
+            stations.columnconfigure(col, weight=1, uniform="estaciones")
+            lbl = tk.Label(stations, text=f"{title}\n—", bg="#E4EAE5", fg=TEXT_MUTED,
+                         font=("Arial", 10, "bold"), pady=9, anchor="center",
+                         highlightthickness=1, highlightbackground=BORDER_COLOR)
+            lbl.grid(row=0, column=col, sticky="nsew", padx=(0, 5 if col < 4 else 0))
+            self.sensor_widgets[st_num] = (lbl, title)
 
-        controles = tk.Frame(banda_tab,bg=BG_MAIN)
-        controles.pack(fill="x",padx=8,pady=(0,6))
-        controles.columnconfigure(0,weight=3)
-        controles.columnconfigure(1,weight=2)
-        motor = tk.Frame(controles,bg=BG_CARD,highlightthickness=1,highlightbackground=BORDER_COLOR)
-        motor.grid(row=0,column=0,sticky="nsew",padx=(0,6))
-        tk.Label(motor,text="Movimiento de banda",font=("Arial",11,"bold"),bg=BG_CARD,fg=TEXT_DARK).pack(
-            anchor="w",padx=10,pady=(8,2))
-        speed_row = tk.Frame(motor,bg=BG_CARD)
-        speed_row.pack(fill="x",padx=8)
-        tk.Label(speed_row,text="PWM",bg=BG_CARD,fg=TEXT_MUTED,font=("Arial",10,"bold")).pack(side="left")
-        self.speed_scale=tk.Scale(speed_row,from_=0,to=255,orient="horizontal",variable=self.pwm_var,
-                                  length=140,bg=BG_CARD,troughcolor=NEON_SOFT,highlightthickness=0,
-                                  command=self.on_slider_change,font=("Arial",10))
-        self.speed_scale.pack(side="left",fill="x",expand=True,padx=5)
-        manual_row=tk.Frame(motor,bg=BG_CARD)
-        manual_row.pack(fill="x",padx=8,pady=(1,9))
-        for txt,accion in (("← Est. 5",self.carro.regresar),("→ Est. 1",self.carro.avanzar),
-                           ("Invertir",self.carro.invertir)):
-            tk.Button(manual_row,text=txt,command=accion,bg=NEON_SOFT,fg=PRIMARY_DARK,
-                      font=("Arial",10,"bold"),padx=6,pady=5,relief="flat").pack(
-                          side="left",expand=True,fill="x",padx=2)
-        operation = tk.Frame(controles,bg=BG_CARD,highlightthickness=1,highlightbackground=BORDER_COLOR)
-        operation.grid(row=0,column=1,sticky="nsew")
-        tk.Label(operation,text="Agua y retorno",font=("Arial",11,"bold"),bg=BG_CARD,fg=TEXT_DARK).pack(
-            anchor="w",padx=10,pady=(8,3))
-        ttk.Checkbutton(operation,text="Retorno automático a Est. 5",variable=self.auto_return_var,
-                        command=self.toggle_auto_return).pack(anchor="w",padx=8,pady=3)
-        tk.Button(operation,text=f"Probar bomba · {self.agua.DURACION_S}s",command=self.agua.probar,
-                  bg=ACCENT_WATER,fg="white",font=("Arial",10,"bold"),padx=8,pady=6,
-                  relief="flat").pack(fill="x",padx=8,pady=(3,8))
+        controles = tk.Frame(banda_tab, bg=BG_MAIN)
+        controles.pack(fill="x", padx=8, pady=(0, 6))
+        controles.columnconfigure(0, weight=3)
+        controles.columnconfigure(1, weight=2)
+        motor = tk.Frame(controles, bg=BG_CARD, highlightthickness=1, highlightbackground=BORDER_COLOR)
+        motor.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        tk.Label(motor, text="Movimiento de banda", font=("Arial", 11, "bold"), bg=BG_CARD, fg=TEXT_DARK).pack(
+            anchor="w", padx=10, pady=(8, 2))
+        speed_row = tk.Frame(motor, bg=BG_CARD)
+        speed_row.pack(fill="x", padx=8)
+        tk.Label(speed_row, text="PWM", bg=BG_CARD, fg=TEXT_MUTED, font=("Arial", 10, "bold")).pack(side="left")
+        self.speed_scale = tk.Scale(speed_row, from_=0, to=255, orient="horizontal", variable=self.pwm_var,
+                                  length=140, bg=BG_CARD, troughcolor=NEON_SOFT, highlightthickness=0,
+                                  command=self.on_slider_change, font=("Arial", 10))
+        self.speed_scale.pack(side="left", fill="x", expand=True, padx=5)
+        manual_row = tk.Frame(motor, bg=BG_CARD)
+        manual_row.pack(fill="x", padx=8, pady=(1, 9))
+        for txt, accion in (("← Est. 5", self.carro.regresar), ("→ Est. 1", self.carro.avanzar),
+                           ("Invertir", self.carro.invertir)):
+            tk.Button(manual_row, text=txt, command=accion, bg=NEON_SOFT, fg=PRIMARY_DARK,
+                      font=("Arial", 10, "bold"), padx=6, pady=5, relief="flat").pack(
+                          side="left", expand=True, fill="x", padx=2)
+        operation = tk.Frame(controles, bg=BG_CARD, highlightthickness=1, highlightbackground=BORDER_COLOR)
+        operation.grid(row=0, column=1, sticky="nsew")
+        tk.Label(operation, text="Agua y retorno", font=("Arial", 11, "bold"), bg=BG_CARD, fg=TEXT_DARK).pack(
+            anchor="w", padx=10, pady=(8, 3))
+        ttk.Checkbutton(operation, text="Retorno automático a Est. 5", variable=self.auto_return_var,
+                        command=self.toggle_auto_return).pack(anchor="w", padx=8, pady=3)
+        tk.Button(operation, text=f"Probar bomba · {self.agua.DURACION_S}s", command=self.agua.probar,
+                  bg=ACCENT_WATER, fg="white", font=("Arial", 10, "bold"), padx=8, pady=6,
+                  relief="flat").pack(fill="x", padx=8, pady=(3, 8))
 
-        monitor = tk.Frame(banda_tab,bg=BG_CARD,highlightthickness=1,highlightbackground=BORDER_COLOR)
-        monitor.pack(fill="both",expand=True,padx=8,pady=(0,7))
-        tk.Label(monitor,text="Consola Arduino",font=("Arial",11,"bold"),bg=BG_CARD,
-                 fg=TEXT_DARK).pack(anchor="w",padx=10,pady=(5,2))
-        console=tk.Frame(monitor,bg=BG_CARD)
-        console.pack(fill="both",expand=True,padx=8,pady=(0,7))
-        self.terminal=tk.Text(console,height=3,state="disabled",bg="#F1F5F2",
-                              fg=TEXT_DARK,font=("Consolas",10),relief="flat",wrap="word")
-        scrollbar=ttk.Scrollbar(console,orient="vertical",command=self.terminal.yview)
+        monitor = tk.Frame(banda_tab, bg=BG_CARD, highlightthickness=1, highlightbackground=BORDER_COLOR)
+        monitor.pack(fill="both", expand=True, padx=8, pady=(0, 7))
+        tk.Label(monitor, text="Consola Arduino", font=("Arial", 11, "bold"), bg=BG_CARD,
+                 fg=TEXT_DARK).pack(anchor="w", padx=10, pady=(5, 2))
+        console = tk.Frame(monitor, bg=BG_CARD)
+        console.pack(fill="both", expand=True, padx=8, pady=(0, 7))
+        self.terminal = tk.Text(console, height=3, state="disabled", bg="#F1F5F2",
+                              fg=TEXT_DARK, font=("Consolas", 10), relief="flat", wrap="word")
+        scrollbar = ttk.Scrollbar(console, orient="vertical", command=self.terminal.yview)
         self.terminal.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right",fill="y")
-        self.terminal.pack(side="left",fill="both",expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.terminal.pack(side="left", fill="both", expand=True)
         self.panel_dosificacion = PanelDosificacion(
-            notebook,self.conexion.enviar,self.permitir_dosificacion,virtual=self.arduino_virtual,
+            notebook, self.conexion.enviar, self.permitir_dosificacion, virtual=self.arduino_virtual,
         )
 
+    # Indica si el banco puede reservar actuadores sin interferir con el transporte.
     def permitir_dosificacion(self):
         return (not self.pedido_en_curso and self.pago is None
                 and not self.cerrando
                 and self.conexion.estado is EstadoConexion.CONECTADO)
 
     def enviar_banda(self, comando):
-        panel = getattr(self,"panel_dosificacion",None)
+        panel = getattr(self, "panel_dosificacion", None)
         if comando == "STOP":
             if panel is not None:
                 panel.preparar_paro_global()
             if self.pago is not None:
                 self.pago.cancelar()
             return self.conexion.enviar(comando)
-        inicio = comando in ("HOME","FORWARD","REVERSE","PUMP") or comando.startswith("RUN ")
+        inicio = comando in ("HOME", "FORWARD", "REVERSE", "PUMP") or comando.startswith("RUN ")
         if inicio and ((panel is not None and panel.ocupado) or self.pago is not None):
             self.write_terminal("Banda: espera a que finalice el ensayo de dosificación o el pago.")
             return False
@@ -658,6 +664,7 @@ class BandaDualApp:
         if not self.cerrando and self.conexion.estado is EstadoConexion.DESCONECTADO:
             self.conexion.conectar(self.port_box.get(), automatico=True)
 
+    # Refleja el estado serie y habilita o bloquea los controles de conexión.
     def update_connection(self, estado, detalle):
         conectado = estado is EstadoConexion.CONECTADO
         transitorio = estado in (EstadoConexion.CONECTANDO, EstadoConexion.RECONECTANDO)
@@ -689,6 +696,7 @@ class BandaDualApp:
         if estado is EstadoConexion.ERROR:
             messagebox.showerror("Error de Conexión", detalle, parent=self.root)
 
+    # Sondea periódicamente la conexión sin bloquear el hilo de Tkinter.
     def poll_connection(self):
         try:
             self.conexion.sondear()
@@ -712,10 +720,12 @@ class BandaDualApp:
         if self.conexion.estado is EstadoConexion.CONECTADO:
             self.pending_speed_job = self.root.after(100, self.apply_speed)
 
+    # Envía el PWM elegido al controlador del transporte.
     def apply_speed(self):
         self.pending_speed_job = None
         self.carro.fijar_velocidad(self.pwm_var.get())
 
+    # Actualiza la interfaz a partir de la telemetría y los eventos del firmware.
     def process_line(self, line):
         if line.startswith("DOSIF "):
             self.panel_dosificacion.recibir(line.removeprefix("DOSIF "))
@@ -787,9 +797,10 @@ class BandaDualApp:
         self.terminal.insert("end", text + "\n")
         self.terminal.see("end")
         if int(self.terminal.index("end-1c").split(".")[0]) > 500:
-            self.terminal.delete("1.0","101.0")
+            self.terminal.delete("1.0", "101.0")
         self.terminal.config(state="disabled")
 
+    # Coordina el cierre de la aplicación y las operaciones activas.
     def on_close(self):
         self.cerrando = True
         self.carro.detener()
@@ -797,6 +808,7 @@ class BandaDualApp:
         if self.pago is None:
             self.cerrar_ventana()
 
+    # Libera los recursos de la interfaz y de la conexión.
     def cerrar_ventana(self):
         if self.auto_connect_job is not None:
             self.root.after_cancel(self.auto_connect_job)
@@ -806,6 +818,7 @@ class BandaDualApp:
         self.root.destroy()
 
 
+# Crea la ventana Tkinter de referencia con la conexión seleccionada.
 def main(*, arduino_virtual=False):
     root = tk.Tk()
     BandaDualApp(root, arduino_virtual=arduino_virtual)

@@ -228,3 +228,35 @@ El flujo local consulta Stripe mientras el panel está abierto. Para uso desaten
 | `dosificacion.py`, `pesaje.py`, `recetas.py`, `sensores.py` | Contratos previos para la futura integración de recetas y hardware. |
 
 Para colaboración, coordinen los cambios en los contratos compartidos y ejecuten las pruebas antes de abrir un pull request.
+
+
+## Lectura y mantenimiento del código
+
+Los comentarios de implementación se escriben en español. El código Python usa
+cuatro espacios por nivel y el firmware C++/Arduino, JavaScript, HTML y CSS
+usan dos. Se conservan los nombres, mensajes serie, comandos, pinout y
+comportamiento de la versión V2; los archivos de biblioteca QR externos no se
+reformatean.
+
+| Archivo o carpeta | Responsabilidad |
+| --- | --- |
+| `dosificadora/interfaz.py` | Selección de interfaz y modo de conexión. |
+| `dosificadora/interfaz_tk.py` / `interfaz_dosificacion.py` | Cliente Tkinter y banco GIW anterior. |
+| `dosificadora/arduino_virtual.py` / `dosificacion_virtual.py` | Simulación del transporte y banco experimental anterior. |
+| `dosificadora/web/ciclo.py` / `ciclo_mega.py` | Ciclo de compra virtual y coordinación del pedido en Mega V2. |
+| `dosificadora/temperatura.py` | Monitor DS18B20 de los buses GPIO4 y GPIO17. |
+| `dosificadora/web/admin.py` | Telemetría, órdenes verificadas y sesión del administrador. |
+| `dosificadora/web/servidor.py` | Rutas HTTP, API y sincronización. |
+| `dosificadora/web/static/` | Pantallas, eventos del navegador, estilos y código QR. |
+| `firmware/UkumariMega/Pines.h` | Mapa de pines y declaraciones de verificación física. |
+| `firmware/UkumariMega/Actuadores.h` / `Transporte.h` | Accionamiento de motores y carro. |
+| `firmware/UkumariMega/Sensores.h` / `Pesaje.h` | Entradas IR, HX711, tara y filtrado de masa. |
+| `firmware/UkumariMega/Dosificacion.h` / `Banco.h` | Control de dosificación y pruebas manuales. |
+| `firmware/UkumariMega/Ciclo.h` | Coordinación de los subsistemas y transiciones del ciclo. |
+| `firmware/UkumariMega/UkumariMega.ino` | Recepción serial, protocolo y loop principal. |
+| `firmware/LoadCell/LoadCell.ino` | Ensayo independiente del HX711. |
+| `tests/` | Comprobaciones automatizadas sin hardware real. |
+
+Para consultar el protocolo del Mega V2, ver
+[`firmware/UkumariMega/PROTOCOLO.md`](firmware/UkumariMega/PROTOCOLO.md).
+Los sketches anteriores son históricos, con sus propios pines y protocolo.

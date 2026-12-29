@@ -1,329 +1,483 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const names = ["Chocolate", "Vainilla", "Fresa"], axes = ["X","Y","Z"];
-const stations = ["Entrega","Fresa","Vainilla","Chocolate","Agua"];
-const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1",ir2:"IR 2",ir3:"IR 3",ir4:"IR 4",ir5:"IR 5"};
-const stage = ["Reposo","Agua","Viaje a polvo","Dosificación","Viaje a entrega","Recoger","Retorno","Transporte manual","Agua manual","Dosis manual","Fallo"];
+const names = ["Chocolate", "Vainilla", "Fresa"], axes = ["X", "Y", "Z"];
+const stations = ["Entrega", "Fresa", "Vainilla", "Chocolate", "Agua"];
+const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1", ir2:"IR 2", ir3:"IR 3", ir4:"IR 4", ir5:"IR 5"};
+const stage = ["Reposo", "Agua", "Viaje a polvo", "Dosificación", "Viaje a entrega", "Recoger", "Retorno", "Transporte manual", "Agua manual", "Dosis manual", "Fallo"];
 let token = "", last = null, timer = null, running = 0, history = [], seenEvents = "";
 let loginPending = false, touch = null;
-function put(id, value, css="") { const el=$(id); el.textContent=value; el.className=css; }
-function mark(id, value, yes, no){put(id, value == null ? "—" : value ? yes : no, value == null ? "" : value ? "on" : "off");}
-function dir(x) { return x === 1 ? "+" : x === -1 ? "−" : "—"; }
-function num(id){ const s=$(id).value.trim(); return s === "" ? null : Number(s); }
-async function request(path, data, keepalive=false) {
- const requestToken = token;
- const headers = {}; if(requestToken) headers.Authorization="Bearer "+requestToken;
- const opt = {headers, cache:"no-store", keepalive};
- if(data !== undefined){opt.method="POST";headers["Content-Type"]="application/json";opt.body=JSON.stringify(data);}
- const res = await fetch("/api/admin/"+path,opt);
- const json = await res.json();
- if(!res.ok){if(res.status === 401 && requestToken && token === requestToken) closeSession("La sesión terminó. Ingresa de nuevo.");throw Error(json.error || "Solicitud rechazada.");}
- return json;
+// Helpers de presentación: los valores ausentes se muestran sin inventar telemetría.
+function put(id, value, css="") {
+  const el=$(id);
+  el.textContent = value;
+  el.className = css;
 }
+function mark(id, value, yes, no){
+  put(id, value == null ? "—" : value ? yes : no, value == null ? "" : value ? "on" : "off");
+}
+function dir(x) {
+  return x === 1 ? "+" : x === -1 ? "−" : "—";
+}
+function num(id){
+  const s=$(id).value.trim();
+  return s === "" ? null : Number(s);
+}
+// Enviar acciones a la API local con el token de la sesión.
+async function request(path, data, keepalive=false) {
+  const requestToken = token;
+  const headers = {};
+  if(requestToken) headers.Authorization = "Bearer " + requestToken;
+  const opt = {headers, cache:"no-store", keepalive};
+  if(data !== undefined){
+    opt.method = "POST";
+    headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(data);
+  }
+  const res = await fetch("/api/admin/" + path, opt);
+  const json = await res.json();
+  if(!res.ok){
+    if(res.status === 401 && requestToken && token === requestToken) closeSession("La sesión terminó. Ingresa de nuevo.");
+    throw Error(json.error || "Solicitud rechazada.");
+  }
+  return json;
+}
+// Limpiar estado local y regresar al acceso cuando termina la sesión.
 function closeSession(message=""){
- hideTouch(false);
- token="";last=null;history=[];seenEvents="";running=0;clearTimeout(timer);
- $("pin").value="";
- $("dashboard").hidden=true;$("stop").hidden=true;$("logout").hidden=true;$("login").hidden=false;
- $("loginError").textContent=message;$("pin").focus();
+  hideTouch(false);
+  token = "";
+  last = null;
+  history = [];
+  seenEvents = "";
+  running = 0;
+  clearTimeout(timer);
+  $("pin").value = "";
+  $("dashboard").hidden = true;
+  $("stop").hidden = true;
+  $("logout").hidden = true;
+  $("login").hidden = false;
+  $("loginError").textContent = message;
+  $("pin").focus();
 }
 // El teclado de acceso usa el input de contraseña existente; no guarda el PIN.
 $("pinPad").addEventListener("click", e=>{
- const b=e.target.closest("[data-pin-key]");
- if(!b || loginPending)return;
- const input=$("pin"), key=b.dataset.pinKey;
- if(key==="clear")input.value="";
- else if(key==="back")input.value=input.value.slice(0,-1);
- else input.value+=key;
- input.focus({preventScroll:true});
+  const b=e.target.closest("[data-pin-key]");
+  if(!b || loginPending)return;
+  const input=$("pin"), key=b.dataset.pinKey;
+  if(key === "clear")input.value = "";
+  else if(key === "back")input.value = input.value.slice(0, -1);
+  else input.value += key;
+  input.focus({preventScroll:true});
 });
 $("loginForm").addEventListener("submit", async e=>{
- e.preventDefault();
- if(loginPending || token)return;
- loginPending=true;
- $("loginSubmit").disabled=true;
- $("loginError").textContent="";
- try{
-  const res=await request("login",{pin:$("pin").value});
-  token=res.token;
-  $("pin").value="";
-  $("dashboard").hidden=false;$("login").hidden=true;$("stop").hidden=false;$("logout").hidden=false;
-  await poll();
- }catch(e){$("loginError").textContent=e.message;}
- finally{loginPending=false;$("loginSubmit").disabled=false;}
+  e.preventDefault();
+  if(loginPending || token)return;
+  loginPending = true;
+  $("loginSubmit").disabled = true;
+  $("loginError").textContent = "";
+  try{
+    const res=await request("login", {pin:$("pin").value});
+    token = res.token;
+    $("pin").value = "";
+    $("dashboard").hidden = false;
+    $("login").hidden = true;
+    $("stop").hidden = false;
+    $("logout").hidden = false;
+    await poll();
+  }catch(e){
+    $("loginError").textContent = e.message;
+  }
+  finally{
+    loginPending = false;
+    $("loginSubmit").disabled = false;
+  }
 });
-$("logout").addEventListener("click", async ()=>{try{await request("salir",{});}catch(e){}closeSession();});
-window.addEventListener("pagehide",()=>{if(token)request("salir",{},true).catch(()=>{});});
-document.addEventListener("visibilitychange",()=>{if(document.hidden && token){request("salir",{},true).catch(()=>{});closeSession("Sesión cerrada al abandonar el panel.");}});
-for(let i=1;i<=5;i++){
- const el=document.createElement("div");el.className="station";el.id="ir"+i;
- el.innerHTML='<div class="lamp"></div><b>Est. '+i+'</b><small>'+stations[i-1]+'</small><small>D'+(21+2*i)+' · <span id="irval'+i+'">—</span></small>';
- $("rail").append(el);
-}
-names.forEach((n,i)=>{
- const el=document.createElement("div");el.className="act";
- el.innerHTML='<div><strong>'+axes[i]+' · '+n+'</strong><small>Agitador / tornillo</small></div><div class="value"><div id="ag'+i+'">—</div><div id="step'+i+'">—</div></div>';
- $("motorRows").append(el);
+$("logout").addEventListener("click", async ()=>{
+  try{
+    await request("salir", {});
+  }catch(e){}
+  closeSession();
 });
-for(const [id,name] of Object.entries(sensorNames)){
- const b=document.createElement("button");b.id="sim_"+id;b.textContent=name;
- b.addEventListener("click",()=>{if(last){const value=id.startsWith("ir")?last.ir?.[Number(id[2])-1]:last.simulacion?.[id];if(value!=null)execute("simular",{sensor:id,valor:1-value});}});
- $("switches").append(b);
+window.addEventListener("pagehide", ()=>{
+  if(token)request("salir", {}, true).catch(()=>{});
+});
+document.addEventListener("visibilitychange", ()=>{
+  if(document.hidden && token){
+    request("salir", {}, true).catch(()=>{});
+    closeSession("Sesión cerrada al abandonar el panel.");
+  }
+});
+for(let i=1;i <= 5;i++){
+  const el=document.createElement("div");
+  el.className = "station";
+  el.id = "ir" + i;
+  el.innerHTML = '<div class="lamp"></div><b>Est. ' + i + '</b><small>' + stations[i - 1] + '</small><small>D' + (21 + 2 * i) + ' · <span id="irval' + i + '">—</span></small>';
+  $("rail").append(el);
 }
+names.forEach((n, i)=>{
+  const el=document.createElement("div");
+  el.className = "act";
+  el.innerHTML = '<div><strong>' + axes[i] + ' · ' + n + '</strong><small>Agitador / tornillo</small></div><div class="value"><div id="ag' + i + '">—</div><div id="step' + i + '">—</div></div>';
+  $("motorRows").append(el);
+});
+for(const [id, name] of Object.entries(sensorNames)){
+  const b=document.createElement("button");
+  b.id = "sim_" + id;
+  b.textContent = name;
+  b.addEventListener("click", ()=>{
+    if(last){
+      const value=id.startsWith("ir")?last.ir?.[Number(id[2]) - 1]:last.simulacion?.[id];
+      if(value != null)execute("simular", {sensor:id, valor:1 - value});
+    }
+  });
+  $("switches").append(b);
+}
+// Dibujar el historial reciente de masa sin modificar las muestras.
 function chart(m){
- const now=Date.now();history.push([now, m]);history=history.filter(([t])=>now-t<30000);
- const c=$("chart"),ctx=c.getContext("2d"),w=c.width,h=c.height;
- ctx.clearRect(0,0,w,h);ctx.strokeStyle="#2c4141";ctx.lineWidth=1;
- for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(0,h*i/4);ctx.lineTo(w,h*i/4);ctx.stroke();}
- const vals=history.filter(([,v])=>v!==null).map(([,v])=>v);
- if(!vals.length)return;
- const lo=Math.floor(Math.min(...vals)-1),hi=Math.ceil(Math.max(...vals)+1);
- ctx.strokeStyle="#d9bb85";ctx.lineWidth=2.5;ctx.beginPath();let pen=false;
- for(const [t,v] of history){if(v===null){pen=false;continue;}const x=w*(1-(now-t)/30000),y=h-15-(h-25)*(v-lo)/(hi-lo);if(pen)ctx.lineTo(x,y);else ctx.moveTo(x,y);pen=true;}
- ctx.stroke();ctx.fillStyle="#9fb2af";ctx.font="12px system-ui";ctx.fillText(hi+" g",5,13);ctx.fillText(lo+" g",5,h-2);
+  const now=Date.now();
+  history.push([now, m]);
+  history = history.filter(([t])=>now - t < 30000);
+  const c=$("chart"), ctx=c.getContext("2d"), w=c.width, h=c.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#2c4141";
+  ctx.lineWidth = 1;
+  for(let i=1;i < 4;i++){
+    ctx.beginPath();
+    ctx.moveTo(0, h * i / 4);
+    ctx.lineTo(w, h * i / 4);
+    ctx.stroke();
+  }
+  const vals=history.filter(([, v])=>v !== null).map(([, v])=>v);
+  if(!vals.length)return;
+  const lo=Math.floor(Math.min(...vals) - 1), hi=Math.ceil(Math.max(...vals) + 1);
+  ctx.strokeStyle = "#d9bb85";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  let pen=false;
+  for(const [t, v] of history){
+    if(v === null){
+      pen = false;
+      continue;
+    }
+    const x=w * (1 - (now - t) / 30000), y=h - 15 - (h - 25) * (v - lo) / (hi - lo);
+    if(pen)ctx.lineTo(x, y);else ctx.moveTo(x, y);
+    pen = true;
+  }
+  ctx.stroke();
+  ctx.fillStyle = "#9fb2af";
+  ctx.font = "12px system-ui";
+  ctx.fillText(hi + " g", 5, 13);
+  ctx.fillText(lo + " g", 5, h - 2);
 }
 // Las temperaturas provienen del kernel de la Raspberry, nunca del Mega.
 // Un valor ausente o caducado se representa con un guion, no con cero.
 function renderTemperatura(datos){
- const estados={
-  esperando:"Esperando lectura",sin_bus:"Bus 1-Wire no disponible",
-  sin_sensor:"Sensor no detectado",desconectado:"Desconectado",
-  sin_asignar:"Asignar ROM en terminal",bus_compartido:"Revisar: mismo bus",
+  const estados={
+  esperando:"Esperando lectura", sin_bus:"Bus 1-Wire no disponible",
+  sin_sensor:"Sensor no detectado", desconectado:"Desconectado",
+  sin_asignar:"Asignar ROM en terminal", bus_compartido:"Revisar: mismo bus",
   error_bus_no_identificado:"Bus no identificado",
-  error_lectura:"Error de lectura",error_CRC:"CRC no válido",
-  error_formato:"Respuesta inválida",error_rango:"Fuera de rango",
-  sin_actualizar:"Lectura caducada",error_configuracion:"Revisar ID configurado",
+  error_lectura:"Error de lectura", error_CRC:"CRC no válido",
+  error_formato:"Respuesta inválida", error_rango:"Fuera de rango",
+  sin_actualizar:"Lectura caducada", error_configuracion:"Revisar ID configurado",
   deshabilitado:"Sin hardware (demo)"
- };
- put("tempSource",datos?.origen==="deshabilitado"?"Modo demostración":"Raspberry Pi · 2 buses 1-Wire");
- for(let i=1;i<=2;i++){
-  const sensor=datos?.sensores?.[i-1];
-  const ok=sensor?.estado==="ok"&&Number.isFinite(sensor.temperatura_c);
-  put("tempValue"+i,ok?sensor.temperatura_c.toFixed(1):"—");
-  put("tempStatus"+i,ok?"Lectura disponible":(estados[sensor?.estado]||"Sin lectura"),ok?"on":"");
-  put("tempId"+i,sensor?.id||"Sin asignar","temperature-id");
- }
+  };
+  put("tempSource", datos?.origen === "deshabilitado"?"Modo demostración":"Raspberry Pi · 2 buses 1-Wire");
+  for(let i=1;i <= 2;i++){
+    const sensor=datos?.sensores?.[i - 1];
+    const ok=sensor?.estado === "ok" && Number.isFinite(sensor.temperatura_c);
+    put("tempValue" + i, ok?sensor.temperatura_c.toFixed(1):"—");
+    put("tempStatus" + i, ok?"Lectura disponible":(estados[sensor?.estado] || "Sin lectura"), ok?"on":"");
+    put("tempId" + i, sensor?.id || "Sin asignar", "temperature-id");
+  }
 }
+// Actualizar el panel a partir de la última telemetría publicada.
 function render(d){
- last=d;const a=d.act,s=d.seguridad,e=d.estado,ir=d.ir,w=d.peso,live=d.conectado;
- renderTemperatura(d.temperaturas);
- put("source",d.modo==="mega"?"MEGA REAL":"SIMULACIÓN");
- put("connection", live ? (d.modo==="mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
- put("armed",e?(e.armado?"ARMADO":"DESARMADO")+" · "+stage[e.etapa]:"Sin datos","status "+(e?.armado?"on":""));
- for(let i=0;i<5;i++){ $("ir"+(i+1)).classList.toggle("detected",ir?.[i]===1);put("irval"+(i+1),ir?ir[i]?"LOW":"HIGH":"—");}
- mark("vaso",s?.hx?s.vaso:null,"Detectado","No detectado");mark("hx",s?.hx,"Lectura disponible","Sin lectura");
- put("mass",d.masa?d.masa.instantanea.toFixed(2):"—");put("average",d.masa?d.masa.promedio.toFixed(2):"—");mark("tare",e?.tara,"Realizada","Pendiente");chart(d.masa?.instantanea??null);put("raw",w?.raw_valido?w.raw:"—");mark("calibrated",w?.calibrado,"Configurada","Pendiente");
- put("carriage",a?(a.carro_pwm?"PWM "+a.carro_pwm+" · sentido "+dir(a.carro_dir):"Detenido"):"—",a?.carro_pwm?"value on":"value");
- put("pump",a?(a.bomba?"Relé HIGH · ON":"Relé LOW · OFF"):"—",a?.bomba?"value on":"value");
- for(let i=0;i<3;i++){
- const ag=a?.ag_canal===i&&a.ag_pwm,st=a?.eje_canal===i&&a.eje_activo;
- put("ag"+i,a?(ag?"Agitador · PWM "+a.ag_pwm+" · "+dir(a.ag_dir):"Agitador · OFF"):"Agitador · —",ag?"on":"");
- put("step"+i,a?(st?"Tornillo · ON · "+dir(a.eje_dir):"Tornillo · OFF"):"Tornillo · —",st?"on":"");
- }
- put("steps",a&&a.eje_canal>=0?axes[a.eje_canal]+" · "+a.pasos+" / "+a.objetivo:"—");
- put("turns",a&&a.eje_canal>=0?(a.pasos/a.spr).toFixed(3):"—");
- put("frequency",a?a.pps+" pasos/s":"—");
- const safe=live&&d.pruebas_habilitadas&&a?.verificado&&ir.reduce((x,y)=>x+y,0)<=1;
- const idle=live&&e?.etapa===0&&!e.banco&&!e.dosis;
- const armed=safe&&idle&&e.armado&&d.autorizado;
- put("interlock",!live?"Sin telemetría completa.":!d.pruebas_habilitadas?"Solo diagnóstico físico: verifica pinout y protecciones fijas.":!a.verificado?"Pinout no verificado: solo diagnóstico.":!safe?"Conflicto de sensores IR.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
- for(const b of document.querySelectorAll("[data-action]")){
- const action=b.dataset.action;
- b.disabled=running||!live||(action==="armar"?!(safe&&!e.armado&&(idle||e.etapa===10)):["tara","calibrar"].includes(action)?!(idle&&!e.armado&&w.raw_valido&&!w.tarando&&!s.vaso&&(action!=="tara"||w.calibrado)):["velocidad","cero"].includes(action)?!idle:action==="bomba"?!(armed&&s.hx&&s.vaso&&ir[4]&&e.tara):!armed);
- }
- $("simulation").hidden=d.modo!=="virtual";
- for(const id of Object.keys(sensorNames)){const v=id.startsWith("ir")?ir?.[Number(id[2])-1]:d.simulacion?.[id];const b=$("sim_"+id);b.textContent=sensorNames[id]+" · "+(v==null?"—":v?"Activo":"Inactivo");b.classList.toggle("active",v===1);b.disabled=running||v==null;}
- // La confirmación solo se puede aceptar mientras la operación siga habilitada.
- if(touch && !live)hideTouch(false);
- else if(touch?.kind==="confirm")$("confirmAccept").disabled=touch.opener.disabled;
- const signature=JSON.stringify(d.eventos);
- if(signature!==seenEvents){seenEvents=signature;$("events").replaceChildren(...d.eventos.map(v=>{const el=document.createElement("div");el.textContent=v;return el;}));$("events").scrollTop=$("events").scrollHeight;}
+  last = d;
+  const a=d.act, s=d.seguridad, e=d.estado, ir=d.ir, w=d.peso, live=d.conectado;
+  renderTemperatura(d.temperaturas);
+  put("source", d.modo === "mega"?"MEGA REAL":"SIMULACIÓN");
+  put("connection", live ? (d.modo === "mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
+  put("armed", e?(e.armado?"ARMADO":"DESARMADO") + " · " + stage[e.etapa]:"Sin datos", "status " + (e?.armado?"on":""));
+  for(let i=0;i < 5;i++){
+    $("ir" + (i + 1)).classList.toggle("detected", ir?.[i] === 1);
+    put("irval" + (i + 1), ir?ir[i]?"LOW":"HIGH":"—");
+  }
+  mark("vaso", s?.hx?s.vaso:null, "Detectado", "No detectado");
+  mark("hx", s?.hx, "Lectura disponible", "Sin lectura");
+  put("mass", d.masa?d.masa.instantanea.toFixed(2):"—");
+  put("average", d.masa?d.masa.promedio.toFixed(2):"—");
+  mark("tare", e?.tara, "Realizada", "Pendiente");
+  chart(d.masa?.instantanea ?? null);
+  put("raw", w?.raw_valido?w.raw:"—");
+  mark("calibrated", w?.calibrado, "Configurada", "Pendiente");
+  put("carriage", a?(a.carro_pwm?"PWM " + a.carro_pwm + " · sentido " + dir(a.carro_dir):"Detenido"):"—", a?.carro_pwm?"value on":"value");
+  put("pump", a?(a.bomba?"Relé HIGH · ON":"Relé LOW · OFF"):"—", a?.bomba?"value on":"value");
+  for(let i=0;i < 3;i++){
+    const ag=a?.ag_canal === i && a.ag_pwm, st=a?.eje_canal === i && a.eje_activo;
+    put("ag" + i, a?(ag?"Agitador · PWM " + a.ag_pwm + " · " + dir(a.ag_dir):"Agitador · OFF"):"Agitador · —", ag?"on":"");
+    put("step" + i, a?(st?"Tornillo · ON · " + dir(a.eje_dir):"Tornillo · OFF"):"Tornillo · —", st?"on":"");
+  }
+  put("steps", a && a.eje_canal >= 0?axes[a.eje_canal] + " · " + a.pasos + " / " + a.objetivo:"—");
+  put("turns", a && a.eje_canal >= 0?(a.pasos / a.spr).toFixed(3):"—");
+  put("frequency", a?a.pps + " pasos/s":"—");
+  const safe=live && d.pruebas_habilitadas && a?.verificado && ir.reduce((x, y)=>x + y, 0) <= 1;
+  const idle=live && e?.etapa === 0 && !e.banco && !e.dosis;
+  const armed=safe && idle && e.armado && d.autorizado;
+  put("interlock", !live?"Sin telemetría completa.":!d.pruebas_habilitadas?"Solo diagnóstico físico: verifica pinout y protecciones fijas.":!a.verificado?"Pinout no verificado: solo diagnóstico.":!safe?"Conflicto de sensores IR.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
+  for(const b of document.querySelectorAll("[data-action]")){
+    const action=b.dataset.action;
+    b.disabled = running || !live || (action === "armar"?!(safe && !e.armado && (idle || e.etapa === 10)):["tara", "calibrar"].includes(action)?!(idle && !e.armado && w.raw_valido && !w.tarando && !s.vaso && (action !== "tara" || w.calibrado)):["velocidad", "cero"].includes(action)?!idle:action === "bomba"?!(armed && s.hx && s.vaso && ir[4] && e.tara):!armed);
+  }
+  $("simulation").hidden = d.modo !== "virtual";
+  for(const id of Object.keys(sensorNames)){
+    const v=id.startsWith("ir")?ir?.[Number(id[2]) - 1]:d.simulacion?.[id];
+    const b=$("sim_" + id);
+    b.textContent = sensorNames[id] + " · " + (v == null?"—":v?"Activo":"Inactivo");
+    b.classList.toggle("active", v === 1);
+    b.disabled = running || v == null;
+  }
+  // La confirmación solo se puede aceptar mientras la operación siga habilitada.
+  if(touch && !live)hideTouch(false);
+  else if(touch?.kind === "confirm")$("confirmAccept").disabled = touch.opener.disabled;
+  const signature=JSON.stringify(d.eventos);
+  if(signature !== seenEvents){
+    seenEvents = signature;
+    $("events").replaceChildren(...d.eventos.map(v=>{
+      const el=document.createElement("div");
+      el.textContent = v;
+      return el;
+    }));
+    $("events").scrollTop = $("events").scrollHeight;
+  }
 }
 // Se consulta el estado incluso mientras el diálogo o el teclado están abiertos.
 async function poll(){
- const session=token;
- if(!session)return;
- try{const d=await request("estado");if(token===session)render(d);}
- catch(e){if(token===session){render({modo:last?.modo,conectado:false,ir:null,seguridad:null,estado:null,act:null,peso:null,masa:null,eventos:last?.eventos||[]});put("connection","Conexión interrumpida","off");}}
- finally{if(token===session)timer=setTimeout(poll,400);}
+  const session=token;
+  if(!session)return;
+  try{
+    const d=await request("estado");
+    if(token === session)render(d);
+  }
+  catch(e){
+    if(token === session){
+      render({modo:last?.modo, conectado:false, ir:null, seguridad:null, estado:null, act:null, peso:null, masa:null, eventos:last?.eventos || []});
+      put("connection", "Conexión interrumpida", "off");
+    }
+  }
+  finally{
+    if(token === session)timer = setTimeout(poll, 400);
+  }
 }
+// Enviar una acción validada y actualizar el estado de la interfaz.
 async function execute(action, data={}){
- const session=token;
- if(!session || (running&&action!=="stop"))return;
- running++;
- try{
-  await request("accion",{accion:action,...data});
-  if(token===session)put("notice","Comando "+(action==="stop"?"STOP solicitado":"enviado")+". Consulta los eventos y las salidas reportadas.");
- }catch(e){if(token===session)put("notice",e.message);}
- finally{if(token===session)running--;}
+  const session=token;
+  if(!session || (running && action !== "stop"))return;
+  running++;
+  try{
+    await request("accion", {accion:action, ...data});
+    if(token === session)put("notice", "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
+  }catch(e){
+    if(token === session)put("notice", e.message);
+  }
+  finally{
+    if(token === session)running--;
+  }
 }
 
 // Ventana propia, no utiliza confirm() ni bloquea el sondeo de 400 ms.
 // El fondo del panel se desactiva, pero PARAR TODO y Salir quedan accesibles.
 function showTouch(kind, opener, data={}){
- if(!token || touch)return false;
- touch={kind,opener,session:token,...data};
- $("dashboard").inert=true;
- $("confirmPanel").hidden=kind!=="confirm";
- $("numberPanel").hidden=kind!=="number";
- $("touchOverlay").hidden=false;
- return true;
+  if(!token || touch)return false;
+  touch = {kind, opener, session:token, ...data};
+  $("dashboard").inert = true;
+  $("confirmPanel").hidden = kind !== "confirm";
+  $("numberPanel").hidden = kind !== "number";
+  $("touchOverlay").hidden = false;
+  return true;
 }
 function hideTouch(restoreFocus=true){
- if(!touch)return;
- const {opener}=touch;
- touch=null;
- $("touchOverlay").hidden=true;
- $("confirmPanel").hidden=true;
- $("numberPanel").hidden=true;
- $("dashboard").inert=false;
- $("numberDraft").value="";
- $("numberError").textContent="";
- if(restoreFocus && token && opener && !opener.disabled)opener.focus({preventScroll:true});
+  if(!touch)return;
+  const {opener}=touch;
+  touch = null;
+  $("touchOverlay").hidden = true;
+  $("confirmPanel").hidden = true;
+  $("numberPanel").hidden = true;
+  $("dashboard").inert = false;
+  $("numberDraft").value = "";
+  $("numberError").textContent = "";
+  if(restoreFocus && token && opener && !opener.disabled)opener.focus({preventScroll:true});
 }
 
 // Capturamos una copia de los parámetros al abrir la confirmación y volvemos
 // a comprobar la sesión y los interbloqueos antes de enviar una sola orden.
 function confirmAction(action, data, opener){
- const messages={
-  armar:["Habilitar actuadores (ARM)","Confirma la inspección de las protecciones fijas y que la zona de movimiento está despejada."],
-  tara:["Tarar carro vacío","Confirma que la plataforma está completamente vacía y estable."],
-  calibrar:["Confirmar calibración","Confirma que el factor se obtuvo mediante calibración física. Se invalidará la tara anterior."]
- };
- if(!showTouch("confirm",opener,{action,data}))return;
- const [title,message]=messages[action];
- $("confirmTitle").textContent=title;
- $("confirmMessage").textContent=message;
- $("confirmDetail").hidden=action!=="calibrar";
- $("confirmDetail").textContent=action==="calibrar"?data.factor+" cuentas/g":"";
- $("confirmAccept").disabled=opener.disabled;
- $("confirmCancel").focus({preventScroll:true});
+  const messages={
+  armar:["Habilitar actuadores (ARM)", "Confirma la inspección de las protecciones fijas y que la zona de movimiento está despejada."],
+  tara:["Tarar carro vacío", "Confirma que la plataforma está completamente vacía y estable."],
+  calibrar:["Confirmar calibración", "Confirma que el factor se obtuvo mediante calibración física. Se invalidará la tara anterior."]
+  };
+  if(!showTouch("confirm", opener, {action, data}))return;
+  const [title, message]=messages[action];
+  $("confirmTitle").textContent = title;
+  $("confirmMessage").textContent = message;
+  $("confirmDetail").hidden = action !== "calibrar";
+  $("confirmDetail").textContent = action === "calibrar"?data.factor + " cuentas/g":"";
+  $("confirmAccept").disabled = opener.disabled;
+  $("confirmCancel").focus({preventScroll:true});
 }
-$("confirmCancel").addEventListener("click",()=>hideTouch());
-$("confirmAccept").addEventListener("click",()=>{
- if(touch?.kind!=="confirm")return;
- const pending=touch;
- if(token!==pending.session || !last?.conectado || running || pending.opener.disabled){
-  hideTouch(false);
-  put("notice","Operación cancelada: comprueba el estado y vuelve a intentarlo.");
-  return;
- }
- hideTouch();
- execute(pending.action,pending.data);
+$("confirmCancel").addEventListener("click", ()=>hideTouch());
+$("confirmAccept").addEventListener("click", ()=>{
+  if(touch?.kind !== "confirm")return;
+  const pending=touch;
+  if(token !== pending.session || !last?.conectado || running || pending.opener.disabled){
+    hideTouch(false);
+    put("notice", "Operación cancelada: comprueba el estado y vuelve a intentarlo.");
+    return;
+  }
+  hideTouch();
+  execute(pending.action, pending.data);
 });
 
 // Teclado común para todos los parámetros numéricos. El borrador solo se
 // aplica al campo al aceptar: nunca dispara comandos de motores ni pesaje.
 function openNumber(input){
- if(!showTouch("number",input,{input}))return;
- const label=input.closest("label");
- $("numberTitle").textContent=label?.childNodes[0]?.textContent.trim() || "Editar parámetro";
- const draft=$("numberDraft");
- draft.value=input.value;
- $("numberError").textContent="";
- const allowDecimal=input.step==="any" || (input.step!=="" && !Number.isInteger(Number(input.step)));
- const allowSign=input.id==="factor";
- touch.allowDecimal=allowDecimal;
- touch.allowSign=allowSign;
- $("numberPad").querySelector('[data-number-key="decimal"]').disabled=!allowDecimal;
- $("numberPad").querySelector('[data-number-key="sign"]').disabled=!allowSign;
- draft.focus({preventScroll:true});
- draft.select();
+  if(!showTouch("number", input, {input}))return;
+  const label=input.closest("label");
+  $("numberTitle").textContent = label?.childNodes[0]?.textContent.trim() || "Editar parámetro";
+  const draft=$("numberDraft");
+  draft.value = input.value;
+  $("numberError").textContent = "";
+  const allowDecimal=input.step === "any" || (input.step !== "" && !Number.isInteger(Number(input.step)));
+  const allowSign=input.id === "factor";
+  touch.allowDecimal = allowDecimal;
+  touch.allowSign = allowSign;
+  $("numberPad").querySelector('[data-number-key="decimal"]').disabled = !allowDecimal;
+  $("numberPad").querySelector('[data-number-key="sign"]').disabled = !allowSign;
+  draft.focus({preventScroll:true});
+  draft.select();
 }
 document.querySelectorAll("#dashboard input[type=number]").forEach(input=>{
- input.addEventListener("click",()=>openNumber(input));
+  input.addEventListener("click", ()=>openNumber(input));
 });
 function keyDraft(key){
- if(touch?.kind!=="number")return;
- const draft=$("numberDraft");
- const current=draft.value, start=draft.selectionStart??current.length, end=draft.selectionEnd??start;
- let next=current, caret=start;
- if(key==="clear"){next="";caret=0;}
- else if(key==="back"){
-  const from=start===end?Math.max(0,start-1):start;
-  next=current.slice(0,from)+current.slice(end);caret=from;
- }else if(key==="sign"){
-  if(!touch.allowSign)return;
-  next=current.startsWith("-")?current.slice(1):"-"+current;
-  caret=next.length;
- }else{
-  if(key==="decimal"){
-   if(!touch.allowDecimal)return;
-   key=".";
+  if(touch?.kind !== "number")return;
+  const draft=$("numberDraft");
+  const current=draft.value, start=draft.selectionStart ?? current.length, end=draft.selectionEnd ?? start;
+  let next=current, caret=start;
+  if(key === "clear"){
+    next = "";
+    caret = 0;
   }
-  next=current.slice(0,start)+key+current.slice(end);
-  caret=start+key.length;
- }
- const pattern=touch.allowDecimal?/^-?\d*(?:\.\d*)?$/:/^-?\d*$/;
- if(!pattern.test(next) || (!touch.allowSign && next.startsWith("-")))return;
- draft.value=next;
- draft.focus({preventScroll:true});
- draft.setSelectionRange(caret,caret);
- $("numberError").textContent="";
+  else if(key === "back"){
+    const from=start === end?Math.max(0, start - 1):start;
+    next = current.slice(0, from) + current.slice(end);
+    caret = from;
+  }else if(key === "sign"){
+    if(!touch.allowSign)return;
+    next = current.startsWith("-")?current.slice(1):"-" + current;
+    caret = next.length;
+  }else{
+    if(key === "decimal"){
+      if(!touch.allowDecimal)return;
+      key = ".";
+    }
+    next = current.slice(0, start) + key + current.slice(end);
+    caret = start + key.length;
+  }
+  const pattern=touch.allowDecimal?/^-?\d*(?:\.\d*)?$/:/^-?\d*$/;
+  if(!pattern.test(next) || (!touch.allowSign && next.startsWith("-")))return;
+  draft.value = next;
+  draft.focus({preventScroll:true});
+  draft.setSelectionRange(caret, caret);
+  $("numberError").textContent = "";
 }
-$("numberPad").addEventListener("pointerdown",e=>{
- if(e.target.closest("button"))e.preventDefault(); // conserva el cursor del campo
+$("numberPad").addEventListener("pointerdown", e=>{
+  if(e.target.closest("button"))e.preventDefault(); // conserva el cursor del campo
 });
-$("numberPad").addEventListener("click",e=>{
- const b=e.target.closest("[data-number-key]");
- if(b && !b.disabled)keyDraft(b.dataset.numberKey);
+$("numberPad").addEventListener("click", e=>{
+  const b=e.target.closest("[data-number-key]");
+  if(b && !b.disabled)keyDraft(b.dataset.numberKey);
 });
-function numberError(input,value){
- if(value==="")return "Introduce un valor numérico.";
- const n=Number(value);
- if(!Number.isFinite(n))return "Introduce un número válido.";
- if(input.id==="factor" && (Math.abs(n)<.01 || Math.abs(n)>1000000))
+// Validar el borrador antes de escribirlo en el campo de la prueba.
+function numberError(input, value){
+  if(value === "")return "Introduce un valor numérico.";
+  const n=Number(value);
+  if(!Number.isFinite(n))return "Introduce un número válido.";
+  if(input.id === "factor" && (Math.abs(n) < .01 || Math.abs(n) > 1000000))
   return "El factor debe tener una magnitud entre 0,01 y 1.000.000.";
- const probe=input.cloneNode();
- probe.value=value;
- if(probe.value==="" || !probe.validity.valid){
-  if(probe.validity.rangeUnderflow || probe.validity.rangeOverflow)
-   return "Valor permitido: "+input.min+" a "+input.max+".";
-  return "Respeta el incremento permitido ("+(input.step||"1")+").";
- }
- return "";
+  const probe=input.cloneNode();
+  probe.value = value;
+  if(probe.value === "" || !probe.validity.valid){
+    if(probe.validity.rangeUnderflow || probe.validity.rangeOverflow)
+    return "Valor permitido: " + input.min + " a " + input.max + ".";
+    return "Respeta el incremento permitido (" + (input.step || "1") + ").";
+  }
+  return "";
 }
 function applyNumber(){
- if(touch?.kind!=="number")return;
- if(token!==touch.session){hideTouch(false);return;}
- const input=touch.input, value=$("numberDraft").value.trim().replace(",",".");
- const error=numberError(input,value);
- if(error){$("numberError").textContent=error;return;}
- input.value=value;
- hideTouch();
+  if(touch?.kind !== "number")return;
+  if(token !== touch.session){
+    hideTouch(false);
+    return;
+  }
+  const input=touch.input, value=$("numberDraft").value.trim().replace(",", ".");
+  const error=numberError(input, value);
+  if(error){
+    $("numberError").textContent = error;
+    return;
+  }
+  input.value = value;
+  hideTouch();
 }
-$("numberCancel").addEventListener("click",()=>hideTouch());
-$("numberAccept").addEventListener("click",applyNumber);
-$("numberDraft").addEventListener("keydown",e=>{
- if(e.key==="Enter"){e.preventDefault();applyNumber();}
+$("numberCancel").addEventListener("click", ()=>hideTouch());
+$("numberAccept").addEventListener("click", applyNumber);
+$("numberDraft").addEventListener("keydown", e=>{
+  if(e.key === "Enter"){
+    e.preventDefault();
+    applyNumber();
+  }
 });
-document.addEventListener("keydown",e=>{
- if(e.key==="Escape" && touch){e.preventDefault();hideTouch();}
+document.addEventListener("keydown", e=>{
+  if(e.key === "Escape" && touch){
+    e.preventDefault();
+    hideTouch();
+  }
 });
 
-$("stop").addEventListener("click",()=>{
- hideTouch(false); // STOP cancela inmediatamente las operaciones pendientes.
- execute("stop");
+$("stop").addEventListener("click", ()=>{
+  hideTouch(false); // STOP cancela inmediatamente las operaciones pendientes.
+  execute("stop");
 });
-document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{
- if(!token || touch || running || b.disabled)return;
- const action=b.dataset.action;
- let d={};
- if(action==="calibrar"){
-  const error=numberError($("factor"),$("factor").value);
-  if(error){put("notice",error);return;}
-  d.factor=num("factor");
-  d.confirmar=true;
- }else if(action==="tara")d.confirmar=true;
- if(["armar","tara","calibrar"].includes(action)){
-  confirmAction(action,d,b);
-  return;
- }
- if(action==="velocidad")d.pwm=num("speed");
- if(action==="agitador"||action==="tornillo"){
-  d.canal=num("channel");d.sentido=num("direction");
-  if(action==="agitador"){d.pwm=num("agPwm");d.ms=Math.round(num("duration")*1000);}
-  else {d.spr=num("spr");d.pasos=Math.round(num("revs")*d.spr);d.pps=num("pps");}
- }
- execute(action,d);
+document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click", ()=>{
+  if(!token || touch || running || b.disabled)return;
+  const action=b.dataset.action;
+  let d={};
+  if(action === "calibrar"){
+    const error=numberError($("factor"), $("factor").value);
+    if(error){
+      put("notice", error);
+      return;
+    }
+    d.factor = num("factor");
+    d.confirmar = true;
+  }else if(action === "tara")d.confirmar = true;
+  if(["armar", "tara", "calibrar"].includes(action)){
+    confirmAction(action, d, b);
+    return;
+  }
+  if(action === "velocidad")d.pwm = num("speed");
+  if(action === "agitador" || action === "tornillo"){
+    d.canal = num("channel");
+    d.sentido = num("direction");
+    if(action === "agitador"){
+      d.pwm = num("agPwm");
+      d.ms = Math.round(num("duration") * 1000);
+    }
+    else {
+      d.spr = num("spr");
+      d.pasos = Math.round(num("revs") * d.spr);
+      d.pps = num("pps");
+    }
+  }
+  execute(action, d);
 }));

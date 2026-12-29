@@ -13,6 +13,7 @@ ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
        "ag_dir", "eje_canal", "eje_activo", "eje_dir", "pasos", "objetivo", "spr", "pps")
 
 
+# Validar los límites de los parámetros manuales antes de componer la orden.
 def entero(datos, clave, minimo, maximo):
     valor = datos.get(clave)
     if type(valor) is not int or not minimo <= valor <= maximo:
@@ -58,6 +59,7 @@ def comandos(accion, d):
     raise AccionInvalida("Acción no permitida.")
 
 
+# Concentrar valores, marcas de tiempo y eventos recibidos por serie.
 class Telemetria:
     def __init__(self, reloj=monotonic):
         self.reloj = reloj
@@ -69,6 +71,7 @@ class Telemetria:
     def evento(self, linea):
         self.eventos.append(str(linea)[:200])
 
+    # Registrar tanto una muestra como el instante de su recepción.
     def guardar(self, grupo, valor):
         self.datos[grupo] = valor
         self.tiempos[grupo] = self.reloj()
@@ -87,17 +90,17 @@ class Telemetria:
                     self.guardar("ir", v)
                 elif tipo == "SAFE" and len(v) == 2 and all(x in (0, 1) for x in v):
                     self.guardar("seguridad", dict(zip(("vaso", "hx"), v)))
-                elif tipo == "WEIGHT" and len(v) == 4 and all(v[i] in (0,1) for i in (0,2,3)) and -8388608 <= v[1] <= 8388607:
-                    self.guardar("peso", dict(zip(("raw_valido","raw","calibrado","tarando"),v)))
+                elif tipo == "WEIGHT" and len(v) == 4 and all(v[i] in (0, 1) for i in (0, 2, 3)) and -8388608 <= v[1] <= 8388607:
+                    self.guardar("peso", dict(zip(("raw_valido", "raw", "calibrado", "tarando"), v)))
                 elif tipo == "ACT" and len(v) == len(ACT):
-                    limites = [(0,1),(0,1),(0,255),(-1,1),(-1,2),(0,255),(-1,1),(-1,2),
-                               (0,1),(-1,1),(0,1000000),(0,1000000),(1,10000),(0,1000)]
-                    if all(a <= x <= b for x, (a,b) in zip(v, limites)):
+                    limites = [(0, 1), (0, 1), (0, 255), (-1, 1), (-1, 2), (0, 255), (-1, 1), (-1, 2),
+                               (0, 1), (-1, 1), (0, 1000000), (0, 1000000), (1, 10000), (0, 1000)]
+                    if all(a <= x <= b for x, (a, b) in zip(v, limites)):
                         self.guardar("act", dict(zip(ACT, v)))
             elif linea.startswith("STATE " + VERSION + " "):
                 v = [int(x) for x in linea.split()[2:]]
-                if len(v) == 5 and 0 <= v[0] <= 10 and all(x in (0,1) for x in v[1:]):
-                    self.guardar("estado", dict(zip(("etapa","armado","banco","dosis","tara"), v)))
+                if len(v) == 5 and 0 <= v[0] <= 10 and all(x in (0, 1) for x in v[1:]):
+                    self.guardar("estado", dict(zip(("etapa", "armado", "banco", "dosis", "tara"), v)))
             elif linea.startswith("DOSIF MASS "):
                 v = [float(x) for x in linea.split()[3:5]]
                 if len(v) == 2 and all(isfinite(x) for x in v):
@@ -110,14 +113,15 @@ class Telemetria:
     def estado(self):
         ahora = self.reloj()
         d = {k: deepcopy(v) if ahora - self.tiempos.get(k, -float("inf")) < 2 else None
-             for k,v in self.datos.items()}
+             for k, v in self.datos.items()}
         if not d["seguridad"] or not d["seguridad"]["hx"]:
             d["masa"] = None
-        d["conectado"] = self.ready and all(d[k] is not None for k in ("ir","seguridad","estado","act","peso"))
+        d["conectado"] = self.ready and all(d[k] is not None for k in ("ir", "seguridad", "estado", "act", "peso"))
         d["eventos"] = list(self.eventos)
         return d
 
 
+# Adaptador del puerto serie real y árbitro de las pruebas de mantenimiento.
 class MegaAdmin:
     def __init__(self, puerto, reloj=monotonic, serial_factory=None):
         if serial_factory is None:
@@ -134,6 +138,7 @@ class MegaAdmin:
         self.reset = False
         self.autorizado = self.arm_pendiente = False
 
+    # Enviar comandos al dispositivo y tratar los errores del enlace.
     def enviar(self, comando):
         if self.fallo:
             raise AccionInvalida("Conexión serial perdida. Reinicia el servidor después de revisar el Mega.")
@@ -211,7 +216,7 @@ class MegaAdmin:
                     raise AccionInvalida("Conflicto de sensores IR.")
                 if accion != "armar" and not (d["estado"]["armado"] and self.autorizado):
                     raise AccionInvalida("Activa ARM explícitamente antes de una prueba.")
-            if accion in ("tara","calibrar") and (d["estado"]["armado"] or not d["peso"]["raw_valido"] or d["seguridad"]["vaso"] or d["peso"]["tarando"]):
+            if accion in ("tara", "calibrar") and (d["estado"]["armado"] or not d["peso"]["raw_valido"] or d["seguridad"]["vaso"] or d["peso"]["tarando"]):
                 raise AccionInvalida("Desarma, revisa la celda de carga y retira el vaso.")
             if accion == "tara" and not d["peso"]["calibrado"]:
                 raise AccionInvalida("Define primero el factor de calibración.")
@@ -238,10 +243,10 @@ class VirtualAdmin:
         self.reloj = reloj
         self.t = Telemetria(reloj)
         self.t.ready = True
-        self.ir = [0,0,0,0,1]
+        self.ir = [0, 0, 0, 0, 1]
         self.seg = dict(vaso=1, hx=1)
         self.e = dict(etapa=0, armado=0, banco=0, dosis=0, tara=1)
-        self.a = dict(zip(ACT, (1,0,0,0,-1,0,0,-1,0,0,0,0,200,0)))
+        self.a = dict(zip(ACT, (1, 0, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 200, 0)))
         self.masa = 105.0
         self.factor = 224.0
         self.pwm = 135
@@ -251,7 +256,7 @@ class VirtualAdmin:
 
     def detener(self, mensaje="STOP: salidas desactivadas", desarmar=True):
         self.a.update(bomba=0, carro_pwm=0, carro_dir=0, ag_canal=-1, ag_pwm=0, ag_dir=0, eje_activo=0, pps=0)
-        self.e.update(etapa=0,banco=0,dosis=0)
+        self.e.update(etapa=0, banco=0, dosis=0)
         if desarmar:
             self.e["armado"] = 0
         self.fin = 0
@@ -290,7 +295,7 @@ class VirtualAdmin:
                 self.seg[sensor] = valor
                 if sensor == "vaso":
                     self.masa = 105.0 if valor else 0.0
-            elif sensor in ("ir1","ir2","ir3","ir4","ir5"):
+            elif sensor in ("ir1", "ir2", "ir3", "ir4", "ir5"):
                 self.ir[int(sensor[-1])-1] = valor
             else:
                 raise AccionInvalida("Sensor inválido.")
@@ -365,6 +370,7 @@ class SesionAdmin:
         self.ultima = self.bloqueo = 0
         self.fallos = 0
 
+    # Verificar el PIN y crear una sesión exclusiva.
     def login(self, pin):
         if self.token:
             raise AccionInvalida("Ya hay un operador conectado.")
@@ -381,6 +387,7 @@ class SesionAdmin:
         self.ultima = self.reloj()
         return self.token
 
+    # Comprobar el token y la vigencia de la sesión.
     def autenticar(self, token):
         if not self.token or not isinstance(token, str) or not compare_digest(token.encode(), self.token.encode()):
             return False
@@ -390,6 +397,7 @@ class SesionAdmin:
         self.ultima = self.reloj()
         return True
 
+    # Desactivar la sesión y detener las pruebas de mantenimiento.
     def salir(self):
         self.token = None
         try:

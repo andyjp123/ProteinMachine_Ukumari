@@ -20,6 +20,7 @@ class AccionInvalida(ValueError):
     pass
 
 
+# Máquina de estados de una compra de demostración; no controla hardware real ni Stripe.
 class CicloWeb:
     def __init__(self, puerto_factory=PuertoArduinoVirtual, reloj=monotonic):
         self._lock = RLock()
@@ -59,6 +60,7 @@ class CicloWeb:
         self.etapa = None
         self.error = ""
 
+    # Traduce los mensajes del Arduino virtual a las etapas que visualiza el cliente.
     def _actualizar(self):
         for linea in self._leer():
             if linea.startswith("SENS:"):
@@ -88,6 +90,7 @@ class CicloWeb:
         with self._lock:
             self._actualizar()
 
+    # Inicia el ciclo únicamente al existir pedido pagado y vaso detectado en la simulación.
     def _comenzar(self):
         if self.paso != "vaso" or not self.pedido or not self.pedido["pagado"] or not self.vaso:
             return
@@ -95,6 +98,7 @@ class CicloWeb:
         self._etapa("liquido")
         self._enviar("RUN " + str(self.pedido["estacion"]))
 
+    # Valida la acción solicitada y avanza el flujo de pedido, pago, vaso, preparación o retorno.
     def ejecutar(self, accion, datos):
         with self._lock:
             self._actualizar()
@@ -149,6 +153,7 @@ class CicloWeb:
                 raise AccionInvalida("Acción desconocida.")
             return self.estado()
 
+    # Construye la instantánea de la compra y el progreso orientativo para la web.
     def estado(self):
         with self._lock:
             self._actualizar()
@@ -167,6 +172,7 @@ class CicloWeb:
                 "error": self.error, "demo": True, "sabores": SABORES,
             }
 
+    # Detiene y libera el puerto virtual al cerrar el servidor.
     def cerrar(self):
         with self._lock:
             self._puerto.close()

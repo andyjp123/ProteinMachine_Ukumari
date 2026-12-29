@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 
+# Identificadores lógicos de los puntos de suministro y entrega.
 class Estacion(str, Enum):
     AGUA = "agua"
     VAINILLA = "polvo_vainilla"
@@ -10,6 +11,7 @@ class Estacion(str, Enum):
     ENTREGA = "entrega"
 
 
+# Receta nominal: sabor, estación de polvo y masas objetivo en gramos.
 @dataclass(frozen=True)
 class Receta:
     sabor: str
