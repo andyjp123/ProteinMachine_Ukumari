@@ -1,6 +1,7 @@
 #pragma once
 #include "Actuadores.h"
 #include "Pesaje.h"
+#include "Patron.h"
 
 enum ModoDosis : byte {
   SIN_CALIBRAR, GIW, VUELTAS
@@ -15,6 +16,20 @@ struct Perfil {
   int direccion = 1;
   byte pwm = 150, previos = 1;
   uint32_t on = 5000, pausa = 500;
+  // intervaloAg = 0 conserva el ciclo histórico de ambos sentidos.
+  byte modoAg = 2;
+  int dirAg = 1;
+  uint32_t intervaloAg = 0;
+
+  PatronAgitacion patron() const {
+    PatronAgitacion p;
+    p.modo = modoAg;
+    p.direccion = dirAg;
+    p.on = on;
+    p.pausa = pausa;
+    p.intervalo = intervaloAg ? intervaloAg : 2UL * (on + pausa);
+    return p;
+  }
 };
 
 // Etapas del control gravimétrico: referencia, agitación previa, suministro, cola y asentamiento.
@@ -54,8 +69,9 @@ class Dosificacion {
     if (!isfinite(p.tolerancia) || p.tolerancia <= 0 || p.tolerancia > p.objetivo) return false;
     if (p.modo == GIW && (!isfinite(p.corte) || p.corte <= 0 || p.corte > p.objetivo ||
         p.cola > 1000000UL - p.limite)) return false;
+    if (!p.patron().valida()) return false;
     // Tiempo máximo físico independiente del host (5 minutos por ingrediente).
-    uint32_t msPrev = 2UL * (p.on + p.pausa) * p.previos;
+    uint32_t msPrev = p.patron().intervalo * p.previos;
     uint32_t steps = p.limite + (p.modo == GIW ? p.cola: 0);
     return msPrev <= 280000UL && steps <= ((300000UL - msPrev - 10000UL) / 1000UL) * p.velocidad;
   }
@@ -98,9 +114,7 @@ class Dosificacion {
   // Calcula la fase de agitación alternada: horario, pausa, antihorario, pausa.
   void agitar(uint32_t now) {
     const Perfil & p = perfiles[canal];
-    uint32_t ciclo = 2UL * (p.on + p.pausa);
-    uint32_t f = (now - agDesde) % ciclo;
-    int dir = f < p.on ? 1 : f >= p.on + p.pausa && f < 2UL * p.on + p.pausa ? -1: 0;
+    int dir = p.patron().sentido(now - agDesde);
     if (dir == 0) agitadores.stop();
     else agitadores.set(canal, dir, p.pwm);
   }
@@ -158,7 +172,7 @@ class Dosificacion {
       // Completar los ciclos de agitación previa antes de iniciar el tornillo.
       case D_PRIME:
         agitar(now);
-        if ((uint32_t)(now - desde) >= 2UL * (p.on + p.pausa) * p.previos) comenzarTornillo();
+        if ((uint32_t)(now - desde) >= p.patron().intervalo * p.previos) comenzarTornillo();
         break;
 
       // Alimentación activa: vigilar ganancia, corte, sobredosis y pulsos máximos.

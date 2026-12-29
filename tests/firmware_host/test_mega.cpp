@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cstring>
 #include <set>
+#include <new>
 #include "Arduino.h"
 uint32_t msNow = 0, usNow = 0, pulseCounts[70] = {};
 int pins[70] = {}, pwmPins[70] = {}, pinModeValues[70] = {};
@@ -122,7 +123,7 @@ int main() {
     assert(Pines::AG_IN2[i] == expected2[i]);
   }
   for (byte i = 0; i < 5; i++) assert(Pines::IR[i] == expectedIR[i]);
-  assert(Pines::HX_DT == 36 && Pines::HX_SCK == 38);
+  assert(Pines::HX_DT == 38 && Pines::HX_SCK == 40);
   assert(pinset.count(42) == 0 && pinset.count(48) == 0);
   std::cout << "OK tabla shield; D8 y D44 compartidos intencionalmente\n";
   for (int & p: pins) p = HIGH;
@@ -357,5 +358,107 @@ int main() {
   assert(m.etapa == FALLO);
   expectOff();
   std::cout << "OK timeout de movimiento\n";
+  // Configuración persistente, inversión y bloqueo de cambios en marcha.
+  cmd("STOP");
+  station(5);
+  cmd("CFG CAR 123 0");
+  assert(m.carro.pwmObjetivo == 123 && !m.carro.invertir);
+  cmd("ARM");
+  cmd("FORWARD");
+  advance(100);
+  assert(m.carro.sentidoSalida() == 1);
+  cmd("CFG CAR 160 1");
+  assert(!m.carro.invertir && m.carro.pwmObjetivo == 123);
+  cmd("STOP");
+  expectOff();
+
+  // Escritura interrumpida: el último registro válido y el RAM no cambian.
+  EEPROM.limite = 1;
+  cmd("CFG CAR 160 1");
+  EEPROM.limite = -1;
+  assert(!m.carro.invertir && m.carro.pwmObjetivo == 123);
+  AjusteCarro guardado;
+  assert(Memoria::cargar(Memoria::CARRO, guardado));
+  assert(guardado.pwm == 123 && !guardado.invertir);
+
+  cmd("CFG MOTOR 4 -1 -1 125 2 300 1000 200 2 100 400 200 200");
+  assert(ajustesMotor[0].dirTornillo == -1 && ajustesMotor[0].patron.direccion == -1);
+  assert(ajustesMotor[0].patron.modo == 2 && ajustesMotor[0].pwm == 125);
+  assert(ajustesMotor[1].pwm == 100 && ajustesMotor[2].pwm == 100);
+  cmd("CFG MOTOR 4 1 1 200 2 500 600 200 3 0 400 200 200"); // ciclo demasiado corto
+  assert(ajustesMotor[0].pwm == 125);
+  cmd("CFG APPLY 4");
+  assert(m.dosis.perfiles[0].direccion == -1 && m.dosis.perfiles[0].dirAg == -1);
+  assert(m.dosis.perfiles[0].patron().intervalo == 1000);
+  assert(m.dosis.perfiles[0].objetivo == 25); // masa/limites conservados
+  cmd("DOSIF CAL -224.5");
+  assert(m.peso.escala() == -224.5f && !m.peso.tarado());
+  // Simular corte de alimentación: RAM y autorización desaparecen, EEPROM no.
+  m.~Maquina();
+  new (&m) Maquina();
+  for (byte c = 0; c < 3; ++c) ajustesMotor[c] = AjusteMotor();
+  setup();
+  expectOff();
+  assert(!m.armado && !m.peso.tarado() && m.peso.escala() == -224.5f);
+  assert(m.carro.pwmObjetivo == 123 && !m.carro.invertir);
+  assert(ajustesMotor[0].pwm == 125 && ajustesMotor[0].patron.modo == 2);
+  assert(m.dosis.perfiles[0].direccion == -1 && m.dosis.perfiles[0].objetivo == 25);
+  std::cout << "OK EEPROM: factor, carro, ajuste independiente, perfil y recuperacion de escritura interrumpida\n";
+
+  // Comprobar los tres patrones en pines con sentido inicial independiente.
+  station(5);
+  cmd("ARM");
+  const int escrituras = EEPROM.escrituras;
+  cmd("DOSIF TESTPAT 2 1 -1 90 2 300 1000 200 2 0 400 200 200");
+  advance(100);
+  assert(m.dosis.agitadores.canal == 2 && m.dosis.agitadores.sentido == -1);
+  advance(250);
+  assert(m.dosis.agitadores.pwmActual == 0);
+  advance(200);
+  assert(m.dosis.agitadores.sentido == 1);
+  advance(300);
+  assert(m.dosis.agitadores.pwmActual == 0);
+  advance(200);
+  assert(m.dosis.agitadores.sentido == -1);
+  cmd("STOP");
+  expectOff();
+
+  advance(200);
+  cmd("ARM");
+  cmd("DOSIF TESTPAT 3 1 1 100 1 200 500 200 2 0 400 200 200");
+  advance(100);
+  assert(m.dosis.agitadores.canal == 1 && m.dosis.agitadores.sentido == 1);
+  advance(450);
+  assert(m.dosis.agitadores.sentido == -1);
+  advance(500);
+  expectOff();
+
+  // Conjunto: el tornillo gira en sentido propio, agitador tras el retardo.
+  advance(200);
+  cmd("DOSIF TESTPAIR 4 -1 1 110 0 200 400 200 2 100 60 200 100");
+  advance(50);
+  assert(m.dosis.eje.activo && m.dosis.eje.sentido == -1);
+  assert(m.dosis.agitadores.pwmActual == 0);
+  advance(120);
+  assert(m.dosis.agitadores.sentido == 1);
+  advance(750);
+  expectOff();
+  assert(EEPROM.escrituras == escrituras); // pruebas nunca escriben memoria
+  cmd("STOP");
+  std::cout << "OK patrones, retardo, giro independiente y STOP sin escrituras EEPROM\n";
+  // Ambas copias inválidas: no permitir ARM con polaridad desconocida.
+  EEPROM.datos[Memoria::direccion(Memoria::CARRO, 0)] = 0;
+  EEPROM.datos[Memoria::direccion(Memoria::CARRO, 1)] = 0;
+  m.~Maquina();
+  new (&m) Maquina();
+  setup();
+  assert(!m.configCarroValida);
+  cmd("ARM");
+  assert(!m.armado);
+  expectOff();
+  cmd("CFG CAR 100 1");
+  assert(m.configCarroValida && m.carro.invertir);
+  expectOff();
+  std::cout << "OK corrupcion de configuracion bloquea ARM hasta reparar\n";
   return 0;
 }

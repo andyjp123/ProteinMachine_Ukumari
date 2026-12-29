@@ -41,6 +41,7 @@
           <div class="status" id="armed">Sin datos</div>
         </div>
         <div id="notice" role="status" class="notice">Las salidas y los pasos corresponden a señales comandadas, no a medición de giro o caudal.</div>
+        <p id="saveResult" role="status" class="save-result"></p>
         <div class="layout">
           <section class="panel sensors">
             <h2>Sensores de posición <small>Activos LOW</small></h2>
@@ -74,7 +75,8 @@
             <canvas id="chart" width="500" height="95" aria-label="Historial de masa de los últimos 30 segundos"></canvas>
             <small>Últimos 30 s · masa instantánea</small>
             <p>ADC: <strong id="raw">—</strong> · Calibración: <strong id="calibrated">—</strong></p>
-            <div class="form-line"><label>Factor de calibración (cuentas/g)<input type="number" inputmode="none" id="factor" step="any" placeholder="Factor medido"></label><button class="secondary" data-action="calibrar">Calibrar</button></div>
+            <div class="form-line"><label>Factor de calibración (cuentas/g)<input type="number" inputmode="none" id="factor" step="any" placeholder="Factor medido"></label><button class="secondary" data-action="calibrar">Calibrar y guardar</button></div>
+            <small id="factorSaved">Factor reportado: —</small>
             <button class="secondary" data-action="tara" id="tareBtn">Tarar carro vacío</button>
             <small>Desarma y vacía el carro antes de calibrar o tarar.</small>
           </section>
@@ -97,18 +99,98 @@
             <div class="arm"><button class="primary" data-action="armar" id="armBtn">Habilitar actuadores (ARM)</button><small id="interlock">Esperando estado del firmware.</small></div>
             <div class="test">
               <h3>Transporte</h3>
-              <div class="form-line"><label>PWM <input type="number" inputmode="none" id="speed" min="1" max="255" value="135"></label><button data-action="velocidad" class="secondary">Aplicar</button></div>
-              <div class="button-row"><button data-action="avance">← Estación 1</button><button data-action="inicio">Estación 5 →</button></div>
+              <div class="form-line">
+                <label>PWM objetivo<input type="number" inputmode="none" id="speed" min="1" max="255" value="135"></label>
+                <label>Polaridad hacia estación 1
+                  <select id="carInvert">
+                    <option value="1">IN2 HIGH (invertido)</option>
+                    <option value="0">IN1 HIGH (normal)</option>
+                  </select>
+                </label>
+              </div>
+              <button data-action="guardar_carro" class="secondary">Guardar transporte</button>
+              <small id="carSaved">Configuración reportada: —</small>
+              <small>Usa PARAR TODO antes de invertir. El destino conserva su sensor de llegada.</small>
+              <div class="button-row">
+                <button data-action="avance">← Estación 1</button>
+                <button data-action="inicio">Estación 5 →</button>
+              </div>
             </div>
             <div class="test">
               <h3>Bomba de agua</h3><button data-action="bomba">Probar bomba · 6,4 s</button><small>Requiere vaso, HX711 y estación 5.</small></div>
-            <div class="test">
-              <h3>Dosificación</h3><label>Conjunto <select id="channel"><option value="0">X · Chocolate</option><option value="1">Y · Vainilla</option><option value="2">Z · Fresa</option></select></label>
-              <label>Sentido lógico <select id="direction"><option value="1">+ (DIR HIGH / IN1 HIGH)</option><option value="-1">− (DIR LOW / IN2 HIGH)</option></select></label>
-              <div class="form-line"><label>PWM agitador<input type="number" inputmode="none" id="agPwm" min="1" max="255" value="100"></label><label>Duración (s)<input type="number" inputmode="none" id="duration" min="0.1" max="10" step="0.1" value="3"></label></div><button data-action="agitador">Probar agitador</button>
-              <div class="form-line"><label>Pasos/vuelta<input type="number" inputmode="none" id="spr" min="1" max="10000" value="200"></label><label>Vueltas<input type="number" inputmode="none" id="revs" min="0.01" max="500" step="0.01" value="2"></label><label>Pasos/s<input type="number" inputmode="none" id="pps" min="1" max="1000" value="200"></label></div>
-              <div class="button-row"><button data-action="tornillo">Probar tornillo</button><button class="secondary" data-action="cero">Poner contador a cero</button></div>
-              <small>Prueba por pulsos, máximo 30 s. Ajusta pasos/vuelta al microstepping real.</small></div>
+            <div class="test dosif-settings">
+              <h3>Dosificación · ajustes por sabor</h3>
+              <label>Conjunto
+                <select id="channel">
+                  <option value="0">X · Chocolate</option>
+                  <option value="1">Y · Vainilla</option>
+                  <option value="2">Z · Fresa</option>
+                </select>
+              </label>
+              <div class="motor-settings">
+                <h4>Tornillo sinfín</h4>
+                <label>Sentido del tornillo
+                  <select id="direction">
+                    <option value="1">+ (DIR HIGH)</option>
+                    <option value="-1">− (DIR LOW)</option>
+                  </select>
+                </label>
+                <div class="form-line">
+                  <label>Pasos/vuelta<input type="number" inputmode="none" id="spr" min="1" max="10000" value="200"></label>
+                  <label>Vueltas<input type="number" inputmode="none" id="revs" min="0.0001" max="100000" step="any" value="2"></label>
+                  <label>Pasos/s<input type="number" inputmode="none" id="pps" min="1" max="1000" value="200"></label>
+                </div>
+                <div class="button-row">
+                  <button data-action="tornillo">Probar tornillo</button>
+                  <button class="secondary" data-action="cero">Poner contador a cero</button>
+                </div>
+                <small>Máximo 30 s. Ajusta los pasos/vuelta al microstepping real.</small>
+              </div>
+              <div class="motor-settings">
+                <h4>Agitador · patrón de rotación</h4>
+                <label>Modo
+                  <select id="agMode">
+                    <option value="0">Sentido fijo</option>
+                    <option value="1">Alternar activaciones</option>
+                    <option value="2">Ambos sentidos por ciclo</option>
+                  </select>
+                </label>
+                <div class="form-line">
+                  <label>Primer sentido
+                    <select id="agDirection">
+                      <option value="1">+ (IN1 HIGH)</option>
+                      <option value="-1">− (IN2 HIGH)</option>
+                    </select>
+                  </label>
+                  <label>PWM<input type="number" inputmode="none" id="agPwm" min="1" max="255" value="100"></label>
+                </div>
+                <div class="form-line">
+                  <label>Tiempo por sentido (s)<input type="number" inputmode="none" id="duration" min="0.1" max="60" step="any" value="3"></label>
+                  <label>Pausa inversión (s)<input type="number" inputmode="none" id="agPause" min="0.2" max="30" step="any" value="0.5"></label>
+                </div>
+                <div class="form-line">
+                  <label>Intervalo entre ciclos (s)<input type="number" inputmode="none" id="agInterval" min="0.1" max="60" step="any" value="3.5"></label>
+                  <label>N.º de ciclos<input type="number" inputmode="none" id="agCycles" min="1" max="20" value="1"></label>
+                </div>
+                <label>Retardo del agitador en prueba conjunta (s)<input type="number" inputmode="none" id="agDelay" min="0" max="30" step="any" value="0"></label>
+                <small id="patternHint">Tiempo total: —</small>
+                <div class="button-row">
+                  <button data-action="patron">Probar patrón</button>
+                  <button data-action="conjunto">Probar conjunto</button>
+                </div>
+                <small>El agitador solo se activa en su canal. La prueba conjunta termina al acabar los pulsos del tornillo.</small>
+              </div>
+              <div class="settings-save">
+                <div class="button-row">
+                  <button class="primary" data-action="guardar_motor">Guardar ajuste del conjunto</button>
+                  <button class="secondary" id="reloadMotor" type="button">Cargar guardado</button>
+                </div>
+                <small id="motorSaved">Configuración reportada: —</small>
+                <small id="configStatus">Esperando configuración del dispositivo.</small>
+                <button class="secondary" data-action="aplicar_perfil">Copiar giro y patrón al perfil automático</button>
+                <small>Solo para un perfil ya calibrado. Se conservan sus cantidades y pulsos; verifica la dosificación antes de usarlo en pedidos.</small>
+              </div>
+            </div>
           </section>
           <section class="panel" id="simulation" hidden>
             <h2>Simulación de entradas</h2><p class="hint">Solo en modo virtual; no modifica pines físicos.</p><div id="switches" class="switches"></div>

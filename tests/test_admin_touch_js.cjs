@@ -38,7 +38,7 @@ function element(id) {
   }
   return elements.get(id);
 }
-const buttons = ["calibrar", "tara", "armar", "velocidad"].map(action=>{
+const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_motor", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
   const el=element(action);
   el.dataset.action = action;
   return el;
@@ -149,7 +149,50 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(element("tempStatus2").textContent, "Lectura caducada");
   run('renderTemperatura(null)');
   assert.equal(element("tempValue1").textContent, "—");
-  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión y temperaturas");
+  // Cargar configuración real y comprobar los borradores independientes.
+  sandbox.expired = false;
+  run('token="motor-session"; last={conectado:true};');
+  element("channel").value = "0";
+  const baseMotor = {dir_tornillo:1, dir_agitador:-1, pwm:120, modo:2,
+    on_ms:300, intervalo_ms:1000, pausa_ms:200, ciclos:2, retardo_ms:100,
+    pasos:400, spr:200, pps:200};
+  const config = {factor:225, pwm:155, invertir:0,
+    motores:[baseMotor, {...baseMotor, pwm:160, dir_tornillo:-1}, baseMotor], perfiles:[1,0,0]};
+  run('renderAjustes(' + JSON.stringify({conectado:true, modo:"mega", configuracion:config}) + ')');
+  assert.equal(element("factor").value, "225");
+  assert.equal(element("speed").value, "155");
+  assert.equal(element("carInvert").value, "0");
+  assert.equal(element("direction").value, "1");
+  assert.equal(element("agDirection").value, "-1");
+  element("speed").value = "145";
+  element("carInvert").value = "1";
+  element("guardar_carro").listeners.click();
+  assert.equal(element("confirmPanel").hidden, false);
+  element("confirmAccept").listeners.click();
+  await tick();
+  assert.deepEqual(requests.at(-1).data, {accion:"guardar_carro", pwm:145, invertir:1, confirmar:true});
+  element("agPwm").value = "125";
+  element("channel").value = "1";
+  element("channel").listeners.change();
+  assert.equal(element("agPwm").value, "160");
+  assert.equal(element("direction").value, "-1");
+  element("channel").value = "0";
+  element("channel").listeners.change();
+  assert.equal(element("agPwm").value, "125"); // borrador no se pierde al cambiar de sabor
+  element("guardar_motor").listeners.click();
+  element("confirmAccept").listeners.click();
+  await tick();
+  assert.deepEqual(requests.at(-1).data,
+    {accion:"guardar_motor", canal:0, ...baseMotor, pwm:125, confirmar:true});
+  element("patron").listeners.click();
+  await tick();
+  assert.equal(requests.at(-1).data.accion, "patron");
+  assert.equal(requests.at(-1).data.dir_agitador, -1);
+  element("conjunto").listeners.click();
+  await tick();
+  assert.equal(requests.at(-1).data.accion, "conjunto");
+  assert.equal(requests.at(-1).data.retardo_ms, 100);
+  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión, temperaturas y configuración de motores");
 })().catch(error=>{
   console.error(error);
   process.exitCode = 1;

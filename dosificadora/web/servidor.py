@@ -14,6 +14,7 @@ from ..pagos import StripeCheckout, clave_stripe
 from ..temperatura import MonitorTemperatura
 from .admin import MegaAdmin, SesionAdmin, VirtualAdmin
 from .ciclo import AccionInvalida, CicloWeb
+from .configuracion import ruta_virtual
 
 STATIC = Path(__file__).with_name("static")
 
@@ -99,7 +100,7 @@ class ServidorWeb(ThreadingHTTPServer):
             if self.mega_unificado:
                 disp = mega_disp
             else:
-                disp = dispositivo or (MegaAdmin(puerto_mega) if self.real else VirtualAdmin())
+                disp = dispositivo or (MegaAdmin(puerto_mega) if self.real else VirtualAdmin(config_path=ruta_virtual()))
             self.admin = SesionAdmin(disp, pin)
         except Exception:
             super().server_close()

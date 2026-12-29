@@ -17,6 +17,7 @@ class Maquina {
   Banco banco;
   Etapa etapa = IDLE;
   bool armado = false, retAuto = false;
+  bool configCarroValida = true; // se bloquea ARM si ambas copias EEPROM del carro fallan
   byte actual = 0;
   uint32_t desde = 0, ping = 0, ultimaTelem = 0;
   float umbralVaso = 100.0f, umbralVacio = 20.0f;
@@ -52,7 +53,7 @@ class Maquina {
 
   // Condiciones conjuntas de habilitación: verificaciones, ARM, reposo, IR y heartbeat.
   bool listo() const {
-    return Pines::VERIFICADO && armado && libre() && sensores.cantidad() <= 1 && (uint32_t)(millis() - ping) <= 3000;
+    return Pines::VERIFICADO && configCarroValida && armado && libre() && sensores.cantidad() <= 1 && (uint32_t)(millis() - ping) <= 3000;
   }
   void heartbeat() {
     ping = millis();
@@ -88,7 +89,7 @@ class Maquina {
 
   // Autoriza pruebas sin iniciar un movimiento; rechaza condiciones incoherentes.
   bool arm() {
-    if (!Pines::VERIFICADO || ocupada() || peso.tarando() || sensores.cantidad() > 1) return false;
+    if (!Pines::VERIFICADO || !configCarroValida || ocupada() || peso.tarando() || sensores.cantidad() > 1) return false;
     apagarTodo();
     armado = true;
     etapa = IDLE;

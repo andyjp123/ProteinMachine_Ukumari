@@ -6,6 +6,10 @@ const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1", ir2:"IR 2", ir3:"IR 3"
 const stage = ["Reposo", "Agua", "Viaje a polvo", "Dosificación", "Viaje a entrega", "Recoger", "Retorno", "Transporte manual", "Agua manual", "Dosis manual", "Fallo"];
 let token = "", last = null, timer = null, running = 0, history = [], seenEvents = "";
 let loginPending = false, touch = null;
+let configCache = null, loadedChannel = null;
+const draftsMotor = new Map();
+const motorFields = ["direction", "agDirection", "agPwm", "agMode", "duration",
+  "agInterval", "agPause", "agCycles", "agDelay", "spr", "revs", "pps"];
 // Helpers de presentación: los valores ausentes se muestran sin inventar telemetría.
 function put(id, value, css="") {
   const el=$(id);
@@ -46,6 +50,9 @@ function closeSession(message=""){
   hideTouch(false);
   token = "";
   last = null;
+  configCache = null;
+  loadedChannel = null;
+  draftsMotor.clear();
   history = [];
   seenEvents = "";
   running = 0;
@@ -190,11 +197,91 @@ function renderTemperatura(datos){
     put("tempId" + i, sensor?.id || "Sin asignar", "temperature-id");
   }
 }
+// Configuración confirmada y borradores independientes por sabor.
+function motorDatos(){
+  return {
+    canal:num("channel"), dir_tornillo:num("direction"), dir_agitador:num("agDirection"),
+    pwm:num("agPwm"), modo:num("agMode"), on_ms:Math.round(num("duration") * 1000),
+    intervalo_ms:Math.round(num("agInterval") * 1000), pausa_ms:Math.round(num("agPause") * 1000),
+    ciclos:num("agCycles"), retardo_ms:Math.round(num("agDelay") * 1000),
+    pasos:Math.round(num("revs") * num("spr")), spr:num("spr"), pps:num("pps")
+  };
+}
+
+function llenarMotor(c, cfg, restaurarBorrador=true){
+  const m = cfg?.motores?.[c];
+  if (!m) return;
+  const valores = {
+    direction:m.dir_tornillo, agDirection:m.dir_agitador, agPwm:m.pwm, agMode:m.modo,
+    duration:m.on_ms / 1000, agInterval:m.intervalo_ms / 1000, agPause:m.pausa_ms / 1000,
+    agCycles:m.ciclos, agDelay:m.retardo_ms / 1000, spr:m.spr, revs:m.pasos / m.spr, pps:m.pps
+  };
+  const borrador = restaurarBorrador && draftsMotor.get(c);
+  for (const id of motorFields) $(id).value = String(borrador ? borrador[id] : valores[id]);
+  loadedChannel = c;
+  actualizarPatron();
+}
+
+function actualizarPatron(){
+  const m = motorDatos();
+  const minimo = m.modo === 2 ? 2 * (m.on_ms + m.pausa_ms) :
+    m.modo === 1 ? m.on_ms + m.pausa_ms : m.on_ms;
+  const total = m.intervalo_ms * m.ciclos;
+  const aviso = m.intervalo_ms < minimo ? "Intervalo mínimo: " + minimo / 1000 + " s." :
+    total > 60000 ? "Máximo 60 s de agitación." :
+    "Tiempo total del patrón: " + (total / 1000).toFixed(2) + " s";
+  put("patternHint", aviso, m.intervalo_ms < minimo || total > 60000 ? "invalid" : "");
+}
+
+$("channel").addEventListener("change", ()=>{
+  if (loadedChannel !== null)
+    draftsMotor.set(loadedChannel, Object.fromEntries(motorFields.map(id=>[id, $(id).value])));
+  llenarMotor(num("channel"), configCache);
+});
+$("reloadMotor").addEventListener("click", ()=>{
+  const c = num("channel");
+  draftsMotor.delete(c);
+  llenarMotor(c, configCache, false);
+  put("notice", "Se cargaron los parámetros reportados. No se ha iniciado ningún motor.");
+});
+for (const id of motorFields) $(id).addEventListener("change", actualizarPatron);
+
+function renderAjustes(d){
+  const c = d.configuracion;
+  const resultado = d.guardado;
+  put("saveResult", resultado?.mensaje || "",
+    resultado?.estado === "ok" ? "save-result on" : resultado?.estado === "error" ? "save-result off" : "save-result");
+  if (!c){
+    put("configStatus", d.conectado ? "Configuración no disponible durante una prueba o con firmware anterior." :
+      "Esperando configuración del dispositivo.");
+    $("reloadMotor").disabled = true;
+    return;
+  }
+  if (!configCache){
+    $("factor").value = c.factor ? String(c.factor) : "";
+    $("speed").value = String(c.pwm);
+    $("carInvert").value = String(c.invertir);
+    llenarMotor(num("channel"), c, false);
+  }
+  configCache = c;
+  $("reloadMotor").disabled = false;
+  put("factorSaved", "Factor reportado: " + (c.factor ? c.factor + " cuentas/g" : "sin calibrar"));
+  put("carSaved", "Reportado: PWM " + c.pwm + " · hacia E1 " + (c.invertir ? "IN2 HIGH" : "IN1 HIGH"));
+  const m = c.motores[num("channel")];
+  const modos = ["fijo", "alternado", "ambos sentidos"];
+  if (m) put("motorSaved", "Reportado: tornillo " + dir(m.dir_tornillo) + " · agitador " +
+    dir(m.dir_agitador) + " · " + modos[m.modo] + " · PWM " + m.pwm +
+    " · " + m.on_ms / 1000 + " s / " + m.intervalo_ms / 1000 + " s");
+  put("configStatus", d.modo === "virtual" ? "Configuración virtual separada del hardware." :
+    "Configuración leída del Mega. Los cambios se guardan en EEPROM.");
+}
+
 // Actualizar el panel a partir de la última telemetría publicada.
 function render(d){
   last = d;
   const a=d.act, s=d.seguridad, e=d.estado, ir=d.ir, w=d.peso, live=d.conectado;
   renderTemperatura(d.temperaturas);
+  renderAjustes(d);
   put("source", d.modo === "mega"?"MEGA REAL":"SIMULACIÓN");
   put("connection", live ? (d.modo === "mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
   put("armed", e?(e.armado?"ARMADO":"DESARMADO") + " · " + stage[e.etapa]:"Sin datos", "status " + (e?.armado?"on":""));
@@ -223,10 +310,22 @@ function render(d){
   const safe=live && d.pruebas_habilitadas && a?.verificado && ir.reduce((x, y)=>x + y, 0) <= 1;
   const idle=live && e?.etapa === 0 && !e.banco && !e.dosis;
   const armed=safe && idle && e.armado && d.autorizado;
-  put("interlock", !live?"Sin telemetría completa.":!d.pruebas_habilitadas?"Solo diagnóstico físico: verifica pinout y protecciones fijas.":!a.verificado?"Pinout no verificado: solo diagnóstico.":!safe?"Conflicto de sensores IR.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
+  put("interlock", !live?"Sin telemetría completa.":!d.pruebas_habilitadas?"Solo diagnóstico: revisa pinout, protecciones y configuración de transporte.":!a.verificado?"Habilitación física pendiente: solo diagnóstico.":!safe?"Conflicto de sensores IR.":!idle?"Prueba en curso o fallo. Usa STOP.":e.armado?(d.autorizado?"Habilitado. Selecciona una prueba.":"Armado fuera de esta sesión. Usa STOP antes de ARM."):"Comprueba que la zona esté despejada antes de ARM.");
   for(const b of document.querySelectorAll("[data-action]")){
     const action=b.dataset.action;
-    b.disabled = running || !live || (action === "armar"?!(safe && !e.armado && (idle || e.etapa === 10)):["tara", "calibrar"].includes(action)?!(idle && !e.armado && w.raw_valido && !w.tarando && !s.vaso && (action !== "tara" || w.calibrado)):["velocidad", "cero"].includes(action)?!idle:action === "bomba"?!(armed && s.hx && s.vaso && ir[4] && e.tara):!armed);
+    const cfg = d.configuracion;
+    let enabled = armed;
+    if (action === "armar") enabled = safe && !e.armado && (idle || e.etapa === 10);
+    else if (["tara", "calibrar"].includes(action))
+      enabled = idle && !e.armado && w.raw_valido && !w.tarando && !s.vaso &&
+        (action === "tara" ? w.calibrado : !!cfg);
+    else if (["velocidad", "cero"].includes(action)) enabled = idle;
+    else if (["guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action))
+      enabled = idle && !e.armado && !w.tarando && !!cfg &&
+        (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
+    else if (["patron", "conjunto"].includes(action)) enabled = armed && !!cfg;
+    else if (action === "bomba") enabled = armed && s.hx && s.vaso && ir[4] && e.tara;
+    b.disabled = running || !live || d.guardado?.estado === "pendiente" || !enabled;
   }
   $("simulation").hidden = d.modo !== "virtual";
   for(const id of Object.keys(sensorNames)){
@@ -275,7 +374,12 @@ async function execute(action, data={}){
   running++;
   try{
     await request("accion", {accion:action, ...data});
-    if(token === session)put("notice", "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
+    if(token === session){
+      const guardar = ["calibrar", "guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action);
+      put("notice", guardar ?
+        "Solicitud de guardado enviada. Comprueba los valores reportados y la confirmación en Eventos." :
+        "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
+    }
   }catch(e){
     if(token === session)put("notice", e.message);
   }
@@ -314,7 +418,10 @@ function confirmAction(action, data, opener){
   const messages={
   armar:["Habilitar actuadores (ARM)", "Confirma la inspección de las protecciones fijas y que la zona de movimiento está despejada."],
   tara:["Tarar carro vacío", "Confirma que la plataforma está completamente vacía y estable."],
-  calibrar:["Confirmar calibración", "Confirma que el factor se obtuvo mediante calibración física. Se invalidará la tara anterior."]
+  calibrar:["Confirmar calibración", "Confirma que el factor se obtuvo mediante calibración física. Se guardará y se invalidará la tara anterior."],
+  guardar_carro:["Guardar transporte", "Confirma la polaridad del motor. No iniciará un movimiento. Comprueba la dirección física con las protecciones instaladas antes de preparar pedidos."],
+  guardar_motor:["Guardar conjunto", "Guarda los ajustes de ensayo de este sabor sin energizar motores. El perfil automático no cambia."],
+  aplicar_perfil:["Actualizar perfil automático", "Se copiarán los ajustes ya guardados de giro y agitación al perfil calibrado del sabor. Verifica la dosificación física antes de realizar pedidos."]
   };
   if(!showTouch("confirm", opener, {action, data}))return;
   const [title, message]=messages[action];
@@ -427,6 +534,7 @@ function applyNumber(){
     return;
   }
   input.value = value;
+  if(motorFields.includes(input.id))actualizarPatron();
   hideTouch();
 }
 $("numberCancel").addEventListener("click", ()=>hideTouch());
@@ -454,30 +562,35 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
   let d={};
   if(action === "calibrar"){
     const error=numberError($("factor"), $("factor").value);
-    if(error){
-      put("notice", error);
-      return;
-    }
+    if(error){ put("notice", error); return; }
     d.factor = num("factor");
-    d.confirmar = true;
-  }else if(action === "tara")d.confirmar = true;
-  if(["armar", "tara", "calibrar"].includes(action)){
+  }else if(action === "guardar_carro"){
+    const error=numberError($("speed"), $("speed").value);
+    if(error){ put("notice", error); return; }
+    d = {pwm:num("speed"), invertir:num("carInvert")};
+  }else if(["guardar_motor", "patron", "conjunto"].includes(action)){
+    for(const id of motorFields){
+      if(["direction", "agDirection", "agMode"].includes(id))continue;
+      const error=numberError($(id), $(id).value);
+      if(error){ put("notice", error); return; }
+    }
+    d = motorDatos();
+  }else if(action === "aplicar_perfil"){
+    d.canal = num("channel");
+  }else if(action === "velocidad"){
+    d.pwm = num("speed");
+  }else if(action === "tornillo"){
+    for(const id of ["spr", "revs", "pps"]){
+      const error=numberError($(id), $(id).value);
+      if(error){ put("notice", error); return; }
+    }
+    d = {canal:num("channel"), sentido:num("direction"), spr:num("spr"),
+         pasos:Math.round(num("revs") * num("spr")), pps:num("pps")};
+  }
+  if (["armar", "tara", "calibrar", "guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action)){
+    if(action !== "armar")d.confirmar = true;
     confirmAction(action, d, b);
     return;
-  }
-  if(action === "velocidad")d.pwm = num("speed");
-  if(action === "agitador" || action === "tornillo"){
-    d.canal = num("channel");
-    d.sentido = num("direction");
-    if(action === "agitador"){
-      d.pwm = num("agPwm");
-      d.ms = Math.round(num("duration") * 1000);
-    }
-    else {
-      d.spr = num("spr");
-      d.pasos = Math.round(num("revs") * d.spr);
-      d.pps = num("pps");
-    }
   }
   execute(action, d);
 }));

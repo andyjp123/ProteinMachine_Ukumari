@@ -16,7 +16,7 @@ Para el banco real, carga `firmware/UkumariMega/UkumariMega.ino` actualizado en 
 python -m dosificadora --web --mega-admin COM5
 ```
 
-En Linux usa el puerto asignado, por ejemplo `/dev/ttyACM0`. El programa solicita un PIN de operador nuevo (o lee `UKUMARI_ADMIN_PIN`). Solo acepta conexiones HTTP locales, sin pedidos reales ni Stripe. El panel muestra IR, vaso por peso, ADC HX711, gramos, PWM, dirección lógica, relé de bomba y pulsos del tornillo. Las vueltas son estimadas a partir de pulsos y pasos/vuelta; no hay encoders ni caudalímetro. La calibración y la tara requieren el carro vacío y desarmado. **Revisión sin sensores de puerta:** la interfaz ya no muestra ni solicita puertas. El firmware V2 ya no usa D42/D48. El administrador del Mega real permite diagnóstico, calibración/tara y configuración sin energizar de inicio. ARM y las pruebas solo quedan disponibles si el equipo responsable valida físicamente el pinout y las guardas fijas con paro independiente, y registra ambas comprobaciones en Pines.h; por defecto ambos indicadores son 0. No representan sensores ni certificación de seguridad. STOP desarma todas las salidas; el cierre de sesión o pérdida de sondeo hace que el servidor solicite STOP y deje de emitir PING. No equivale a un paro de emergencia físico.
+En Linux usa el puerto asignado, por ejemplo `/dev/ttyACM0`. El programa solicita un PIN de operador nuevo (o lee `UKUMARI_ADMIN_PIN`). Solo acepta conexiones HTTP locales, sin pedidos reales ni Stripe. El panel muestra IR, vaso por peso, ADC HX711, gramos, PWM, dirección lógica, relé de bomba y pulsos del tornillo. Las vueltas son estimadas a partir de pulsos y pasos/vuelta; no hay encoders ni caudalímetro. La calibración y la tara requieren el carro vacío y desarmado. **Revisión sin sensores de puerta:** la interfaz ya no muestra ni solicita puertas. El firmware V2 ya no usa D42/D48. El administrador del Mega real permite diagnóstico, calibración/tara y configuración sin energizar de inicio. ARM y las pruebas solo quedan disponibles si el equipo responsable valida físicamente el pinout y las guardas fijas con paro independiente, y registra ambas comprobaciones en Pines.h; en la revisión actual ambos indicadores están en 1, sin que esto sustituya la comprobación física. No representan sensores ni certificación de seguridad. STOP desarma todas las salidas; el cierre de sesión o pérdida de sondeo hace que el servidor solicite STOP y deje de emitir PING. No equivale a un paro de emergencia físico.
 
 Consulta [LEEME_WEB.md](LEEME_WEB.md) para el flujo web, la configuración y el alcance de la simulación.
 
@@ -46,7 +46,7 @@ El puerto **Arduino virtual** se conecta automáticamente. Puedes realizar pedid
 
 ### Firmware integrado Mega 2560 (banco de puesta en marcha)
 
-Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores con PWM D44 compartido, bomba D33 activa HIGH, carro con PWM D45, HX711 único en el carro, cinco IR. Las entradas de puerta se han retirado del nuevo firmware y de la interfaz; la protección de acceso será mediante guardas mecánicas fijas, cuya validación todavía está pendiente. Chocolate/vainilla/fresa tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. Los pedidos son RUN 4 (chocolate), RUN 3 (vainilla) o RUN 2 (fresa), todos con agua. Por defecto las salidas están bloqueadas; esta revisión física queda en diagnóstico. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
+Se incorpora [firmware/UkumariMega/UkumariMega.ino](firmware/UkumariMega/UkumariMega.ino), con tres tornillos X/Y/Z, tres agitadores con PWM D44 compartido, bomba D33 activa HIGH, carro con PWM D45, HX711 único en el carro, cinco IR. Las entradas de puerta se han retirado del nuevo firmware y de la interfaz; la protección de acceso será mediante guardas mecánicas fijas, cuya validación todavía está pendiente. Chocolate/vainilla/fresa tienen objetivos nominales de 25 g y perfiles independientes, inicialmente sin calibrar. Los pedidos son RUN 4 (chocolate), RUN 3 (vainilla) o RUN 2 (fresa), todos con agua. Las salidas arrancan desactivadas y requieren ARM explícito; la validación física sigue siendo imprescindible. Véase el [pinout, protocolo y validación](firmware/UkumariMega/PROTOCOLO.md).
 
 La terminal de puesta en marcha es `python -m dosificadora.mega_terminal COM5 --telemetria` (ajustar puerto). El nuevo firmware se conecta al **administrador web local** (ver abajo). La interfaz cliente web y Tkinter siguen con su integración anterior; los firmwares originales se conservan.
 
@@ -245,13 +245,14 @@ reformatean.
 | `dosificadora/arduino_virtual.py` / `dosificacion_virtual.py` | Simulación del transporte y banco experimental anterior. |
 | `dosificadora/web/ciclo.py` / `ciclo_mega.py` | Ciclo de compra virtual y coordinación del pedido en Mega V2. |
 | `dosificadora/temperatura.py` | Monitor DS18B20 de los buses GPIO4 y GPIO17. |
-| `dosificadora/web/admin.py` | Telemetría, órdenes verificadas y sesión del administrador. |
+| `dosificadora/web/admin.py` / `configuracion.py` | Telemetría, validación de órdenes, persistencia virtual y sesión del administrador. |
 | `dosificadora/web/servidor.py` | Rutas HTTP, API y sincronización. |
 | `dosificadora/web/static/` | Pantallas, eventos del navegador, estilos y código QR. |
 | `firmware/UkumariMega/Pines.h` | Mapa de pines y declaraciones de verificación física. |
 | `firmware/UkumariMega/Actuadores.h` / `Transporte.h` | Accionamiento de motores y carro. |
 | `firmware/UkumariMega/Sensores.h` / `Pesaje.h` | Entradas IR, HX711, tara y filtrado de masa. |
 | `firmware/UkumariMega/Dosificacion.h` / `Banco.h` | Control de dosificación y pruebas manuales. |
+| `firmware/UkumariMega/Memoria.h` / `Patron.h` | Persistencia EEPROM y patrones temporales de los motores. |
 | `firmware/UkumariMega/Ciclo.h` | Coordinación de los subsistemas y transiciones del ciclo. |
 | `firmware/UkumariMega/UkumariMega.ino` | Recepción serial, protocolo y loop principal. |
 | `firmware/LoadCell/LoadCell.ino` | Ensayo independiente del HX711. |
@@ -260,3 +261,12 @@ reformatean.
 Para consultar el protocolo del Mega V2, ver
 [`firmware/UkumariMega/PROTOCOLO.md`](firmware/UkumariMega/PROTOCOLO.md).
 Los sketches anteriores son históricos, con sus propios pines y protocolo.
+
+### Ajustes del administrador web
+El transporte dispone de PWM y polaridad configurables; cada conjunto X/Y/Z de
+dosificación admite sentido independiente del tornillo y agitador, patrones
+fijo/alterno/ambos sentidos y pruebas combinadas. El factor de calibración y
+los ajustes se conservan en EEPROM del Mega; la demo guarda sus propios
+parámetros en un archivo local independiente. No se restauran ARM ni tara.
+Para los pasos de operación y actualización del firmware, consultar
+[`LEEME_WEB.md`](LEEME_WEB.md).

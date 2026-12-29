@@ -55,7 +55,7 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - Los cinco IR muestran estación y nivel lógico; también se visualiza la presencia derivada del peso y el estado del HX711. No hay sensores de puerta en la interfaz.
 - El pesaje incluye ADC bruto, masa instantánea, promedio y gráfico de 30 segundos. Se puede introducir el factor calibrado y tarar la plataforma vacía.
 - El transporte y los agitadores muestran PWM y sentido lógico; la bomba muestra el estado comandado del relé; el último tornillo muestra pulsos, objetivo, vueltas estimadas y frecuencia configurada. No se mide físicamente el giro, las rpm reales o el caudal.
-- En la demo: ARM explícito, movimiento hacia estaciones 1/5, PWM de transporte, bomba, prueba de agitador (máx. 10 s), prueba de eje X/Y/Z (máx. 30 s) y STOP global. En el Mega real se permite solo diagnóstico y calibración/configuración sin energizar hasta validar pinout, guardas fijas y paro físico independiente; ambos indicadores del firmware V2 están en 0 por defecto. Tras una validación física por el equipo responsable, el banco exige ARM explícito.
+- En la demo: ARM explícito, movimiento hacia estaciones 1/5, PWM de transporte, bomba, prueba de patrón de agitador (máx. 60 s), prueba de eje X/Y/Z (máx. 30 s) y STOP global. En el Mega real se permite solo diagnóstico y calibración/configuración sin energizar hasta validar pinout, guardas fijas y paro físico independiente; la revisión actual tiene ambos indicadores en 1; no son confirmación física. Tras una validación física por el equipo responsable, el banco exige ARM explícito.
 - En el modo real, primero actualiza el sketch integrado, cierra otras aplicaciones que usen el puerto serie y ejecuta `python -m dosificadora --web --mega-admin COM5` (Linux: sustituye por el puerto correspondiente). Define un PIN distinto del de demo; solo se permite acceso local. La web cliente, Stripe y la interfaz Tkinter no se conectan al firmware real por esta vía.
 - El nuevo firmware sigue bloqueado por defecto para diagnóstico. Al no instalar sensores de puerta, la activación física queda pendiente de la protección de acceso alternativa. D42/D48 ya no se configuran ni se leen. El paro físico independiente y las guardas fijas deben comprobarse antes de habilitar cualquier movimiento; su validación sigue pendiente. La mera confirmación de que se instalarán no habilita el banco.
 - Al salir, ocultar la pestaña o perder la sesión (3 s sin sondeo), se solicita STOP y se deja de enviar PING; el Mega mantiene su watchdog serial. Si se pierde la telemetría, los valores se muestran como no disponibles.
@@ -69,6 +69,42 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - La pantalla está adaptada al formato horizontal de 800 × 480 y a pantallas estrechas, sin depender del teclado virtual del sistema operativo. Para arrancar el servidor sin escribir un nuevo PIN en la terminal, configura localmente `UKUMARI_ADMIN_PIN` antes del inicio; el modo real sigue exigiendo un PIN distinto de 123 de al menos cuatro caracteres.
 - El HX711 del montaje actual utiliza DT D38 y SCK D40. La rotulación del administrador refleja estos pines.
 
+
+## Ajustes persistentes de motores y pesaje
+
+Actualiza primero el repositorio y carga el sketch `firmware/UkumariMega/UkumariMega.ino`
+en el Mega, con actuadores desenergizados. La compatibilidad de comandos V2 se
+mantiene, pero los nuevos controles requieren el firmware actualizado.
+
+1. En `/admin`, pulsa **PARAR TODO** antes de guardar parámetros de motor.
+   En **Transporte**, selecciona PWM y polaridad hacia estación 1, confirma
+   **Guardar transporte** y comprueba la respuesta del Mega. No inviertas un
+   motor en movimiento. Verifica el sentido físico con el equipo protegido y
+   supervisado antes de utilizar los pedidos.
+2. En **Pesaje**, introduce el factor medido y pulsa **Calibrar y guardar**.
+   Después realiza la tara del carro vacío. El factor persiste; la tara no.
+3. En **Dosificación**, selecciona X, Y o Z. Elige por separado el signo lógico
+   del tornillo y el primer signo del agitador, PWM, modo, tiempos, ciclos,
+   pasos/vuelta, vueltas, frecuencia y retardo para ensayo conjunto.
+   **Guardar ajuste del conjunto** memoriza solo el sabor seleccionado;
+   **Cargar guardado** descarta el borrador seleccionado.
+4. Selecciona **Probar patrón** para el agitador solo o **Probar conjunto**
+   para tornillo y agitador juntos (con retardo opcional del agitador). El
+   primero dura hasta 60 s; el segundo está limitado a 30 s y finaliza con los
+   pulsos del tornillo. ARM es explícito. La agitación previa al tornillo del
+   perfil automático conserva su propia lógica.
+5. Para transferir orientación y patrón al perfil automático ya calibrado,
+   guarda el conjunto y confirma **Copiar giro y patrón al perfil automático**.
+   La acción no cambia objetivo de masa ni pulsos calibrados y no inicia un
+   pedido. Repite las comprobaciones de dosificación antes del uso automático.
+
+El Mega conserva los ajustes y perfiles en EEPROM incluso tras desconexión.
+Se muestra la confirmación del hardware; enviar un comando no equivale a
+guardarlo. Si la conexión se pierde, revisa los valores reportados. Una
+reconfiguración no restaura ARM, tara ni una prueba previa. En el simulador se
+conservan preferencias separadas en `~/.config/ukumari/admin_virtual.json`
+(o XDG_CONFIG_HOME); nunca se transfieren al Mega. En ambos modos los signos
+representan niveles de pines, no medición física de giro.
 
 ## Temperatura desde la Raspberry Pi 4 (dos buses 1-Wire)
 

@@ -21,7 +21,7 @@ el controlador.
 | Agitador vainilla | D44 común | D43 | D41 |
 | Agitador fresa | D44 común | D39 | D37 |
 | Motor carro | D45 | D53 | D51 |
-| HX711 del carro | D36 | D38 | — |
+| HX711 del carro | D38 | D40 | — |
 
 | Elemento | Pin | Lógica |
 |---|---|---|
@@ -56,7 +56,8 @@ No conectar cargas de potencia a los pines del Mega: son señales de control.
 D42 y D48 quedan libres, sin configurar ni leer. El software no simula
 señales de seguridad inexistentes. El conjunto de indicadores de configuración
 `UKUMARI_PINOUT_VERIFICADO` y `UKUMARI_PROTECCION_FIJA_VERIFICADA`
-permanece en 0 por defecto. Se requiere que ambos estén validados antes de ARM.
+están configurados en 1 en la revisión actual de Pines.h. Estos valores no
+demuestran una validación física. Se requiere que ambos estén realmente comprobados antes de ARM.
 No se deben marcar como verificados hasta que el responsable haya inspeccionado
 la instalación real, confirmado que las guardas impiden acceder a zonas móviles
 en toda la trayectoria y comprobado un paro físico independiente.
@@ -77,7 +78,7 @@ funciones certificadas de seguridad.
 2. Abrir `UkumariMega.ino` y verificar/compilar. En esta entrega no se pudo
    ejecutar el compilador AVR; sí se compiló el código C++ con un entorno de
    Arduino/HX711 de pruebas y se ejecutaron los casos descritos abajo.
-3. Cargar **sin potencia en actuadores**. Los dos valores de verificación en `Pines.h` están inicialmente en 0 y bloquean ARM y comandos que energizan salidas. Inspeccionar señales, IR y HX711
+3. Cargar **sin potencia en actuadores**. Para diagnóstico con actuadores desenergizados, compilar con los dos valores de verificación en 0; bloquean ARM y comandos que energizan salidas. Inspeccionar señales, IR y HX711
    por serie. Confirmar D33 apagado LOW, D8 deshabilitado HIGH, PWM apagado y
    polaridad de todas las entradas.
 4. Una vez comprobados el pinout, guardas instaladas y paro independiente, el responsable de puesta en marcha puede registrar sus dos verificaciones. Hasta entonces mantener diagnóstico. La protección por ARM y watchdog permanece activa; la prueba de software no sustituye la inspección física.
@@ -104,11 +105,11 @@ funciones certificadas de seguridad.
 | `ARM` | Habilitar después de comprobar el pinout, guardas fijas y estado. No inicia un movimiento. |
 | `STOP` | Paro global de todos los motores, relé y operaciones; desarma. |
 | `DOSIF RAW` | Última lectura sin calibrar de HX711 si está disponible. |
-| `DOSIF CAL <factor>` | Factor real medido en cuentas/g, admite signo según montaje. Invalida la tara. |
+| `DOSIF CAL <factor>` | Factor real medido en cuentas/g, admite signo según montaje. Guarda en EEPROM estando desarmado e invalida la tara. |
 | `DOSIF TARE EMPTY` | Confirmación explícita de plataforma vacía; no colocar vaso durante tara. |
 | `CUP <umbral_g> <vacio_g>` | Presencia y retorno. Por defecto >100 g para presencia y menos de 20 g (valor absoluto, estable) para plataforma vacía. Verificar con el vaso real. |
-| `SPEED <1..255>` | PWM máximo de banda (135 inicial), solo libre. |
-| `INVERT` | Cambiar sentido de banda en reposo; verificar físicamente. |
+| `SPEED <1..255>` | PWM máximo de banda (135 inicial), solo libre; guarda en EEPROM. |
+| `INVERT` | Cambiar sentido de banda en reposo; guarda en EEPROM. Verificar físicamente. |
 | `RETURN_ON` / `RETURN_OFF` | Habilitar o deshabilitar retorno tras recolección; deshabilitado por defecto. |
 
 Calibrar con plataforma vacía y masa conocida y estable: tomar RAW en vacío y
@@ -118,12 +119,51 @@ El factor 224 del banco anterior no se aplica automáticamente. La masa instant�
 sirve para presencia/fallo; una ventana de diez muestras ~1 s determina estabilidad
 y la referencia de cada ingrediente.
 
+### Configuración persistente y pruebas de patrones
+
+Estas órdenes adicionales no cambian el identificador del protocolo V2. La
+web comprueba la telemetría `CONFIG`/`MOTORCFG` para detectar el soporte actualizado.
+
+```text
+CFG CAR <pwm> <invertir>
+CFG MOTOR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
+CFG APPLY <estacion>
+DOSIF TESTPAT <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
+DOSIF TESTPAIR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
+```
+
+- `CFG CAR`, `CFG MOTOR`, `CFG APPLY`: exclusivamente en reposo desarmado.
+  `invertir=1` usa IN2 HIGH hacia estación 1; `invertir=0`, IN1 HIGH.
+  El destino lógico y su IR no cambian. Verificar la correspondencia física
+  antes de autorizar movimiento.
+- Los signos +1/-1 de tornillo y agitador son independientes y representan
+  polaridad lógica (no un sentido horario observado).
+- Modo 0: sentido fijo (activo durante on_ms; inactivo el resto del intervalo).
+  Modo 1: alternar el sentido en cada activación; intervalo >= on_ms + pausa_ms.
+  Modo 2: ambos sentidos por ciclo con pausas; intervalo >= 2*(on_ms+pausa_ms).
+  Pausa mínima 200 ms, patrón aislado máximo 60 s.
+- TESTPAT inicia únicamente el agitador seleccionado. TESTPAIR inicia tornillo
+  y permite retardo de agitación; se detiene cuando termina el tornillo, máximo
+  30 s nominales. Ambos requieren ARM, watchdog y exclusividad. No guardan ajustes.
+- CFG APPLY exige un perfil existente y revalida los límites del ciclo. No
+  habilita un perfil sin calibrar; nunca inicia una receta.
+- El registro EEPROM utiliza dos copias con secuencia y CRC; se valida la
+  escritura antes de responder OK. Si ambas copias de transporte están dañadas,
+  se bloquea ARM hasta que el operador guarde una configuración revisada.
+- En reposo STATUS informa `CONFIG:factor,pwm,invertir` y tres líneas
+  `MOTORCFG:canal,dir_tornillo,dir_agitador,pwm,modo,on_ms,intervalo_ms,pausa_ms,ciclos,retardo_ms,pasos,spr,pps`.
+  Las líneas CFG CAR OK, CFG MOTOR OK <estacion>, CFG APPLY OK <estacion> y
+  DOSIF CAL <factor> confirman el guardado. Los ensayos no escriben EEPROM.
+
 ### Perfiles por dosificador
 
 Los tres perfiles tienen objetivo nominal de **25 g**; están inicialmente
 **SIN_CALIBRAR**. Mantener separados los datos de los tres ingredientes.
-La configuración es volátil (RAM): se pierde al reiniciar. El controlador
-Python futuro deberá cargar y conservar perfiles verificados.
+Los perfiles configurados se guardan en EEPROM y se restauran al iniciar.
+El factor de pesaje, el PWM/polaridad del carro y los ajustes manuales por sabor
+también se conservan. La tara, ARM, el pedido, los contadores y las operaciones
+en curso no se restauran. Después de actualizar por primera vez será necesario
+volver a introducir los factores y perfiles que solo estaban en RAM.
 
 ```text
 DOSIF CONF <estacion> GIW <objetivo_g> <corte_g> <max_alimentacion_pasos> <cola_pasos> <pasos_s> <dir> <pwm_agitador> <ciclos_previos> <ms_por_sentido> <ms_pausa> <tolerancia_g>
@@ -135,7 +175,10 @@ según pasos/vuelta y microstepping comprobados. Los números experimentales
 del módulo anterior no se copian automáticamente: se requiere calibrar cada
 tornillo, residual, sentido, PWM, velocidad y tolerancia. GIW toma referencia
 estable del vaso y contenido **después del transporte y antes de la agitación**.
-Agitador alterna horario/pausa/antihorario/pausa; tornillo mantiene un sentido.
+El perfil histórico alterna ambos sentidos con pausa; tornillo mantiene un sentido.
+`CFG APPLY` permite copiar expresamente el sentido y patrón de agitación desde
+los ajustes guardados de ensayo sin cambiar la masa objetivo, los límites de
+pulsos o los ciclos previos. Se requiere verificar la dosificación resultante.
 Al alcanzar corte (ganancia reciente de tres muestras) apaga agitador y permite
 cola limitada; al objetivo detiene tornillo. Si falla en alcanzar corte dentro
 del límite de pulsos, si hay exceso, pérdida de HX711 o tiempo agotado, no
@@ -210,10 +253,10 @@ En Linux con g++:
 bash tests/firmware_host/run_tests.sh
 ```
 
-Compila el sketch en C++11 con Arduino y HX711 simulados (sin energizar hardware).
+Compila el sketch en C++11 con Arduino, HX711 y EEPROM simulados (sin energizar hardware).
 Prueba asignación del shield, selección exclusiva de los tres agitadores por D44,
 pausa de conmutación, bloqueo de ARM si falta cualquiera de las dos verificaciones (cuatro combinaciones de prueba), pedidos independientes de chocolate, vainilla y fresa,
 referencias independientes, recolección/retorno, conflicto IR, watchdog, STOP,
 exclusividad del banco, retirada del vaso, desconexión de HX711, falta de flujo,
-perfil inválido, masa insuficiente y timeout del carro. Falta compilar con
+perfil inválido, masa insuficiente, timeout del carro, inversión, persistencia EEPROM, escritura interrumpida y patrones de agitación. Falta compilar con
 Arduino AVR real, probar continuidad, electrónica y calibrar mecánica/polvos.

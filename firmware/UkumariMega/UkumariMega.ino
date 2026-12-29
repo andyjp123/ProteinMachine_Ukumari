@@ -7,6 +7,7 @@
   Ningún perfil de dosis se activa por defecto: calibrar cada ingrediente.
 */
 #include "Ciclo.h"
+#include "Memoria.h"
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -19,6 +20,46 @@ bool desborde = false;
 byte canalAdmin = 0;
 uint16_t pasosVuelta[3] = {200, 200, 200}; // solo para traducir comandos/telemetría
 uint32_t ultimoContador = 0, ultAct = 0;
+AjusteMotor ajustesMotor[3];
+struct AjusteCarro {
+  int pwm = 135;
+  byte invertir = 1;
+};
+
+// El estado ARM y la tara nunca se restauran desde memoria.
+void cargarAjustes() {
+  float factor = 0;
+  if (Memoria::cargar(Memoria::FACTOR, factor)) m.peso.calibrar(factor);
+  AjusteCarro carro;
+  if (Memoria::cargar(Memoria::CARRO, carro) &&
+      carro.pwm >= 1 && carro.pwm <= 255 && carro.invertir <= 1) {
+    m.carro.pwmObjetivo = carro.pwm;
+    m.carro.invertir = carro.invertir;
+  } else if (Memoria::tieneDatos(Memoria::CARRO)) {
+    m.configCarroValida = false;
+    Serial.println(F("ERROR: CFG_CARRO_DANADA; revisar y guardar transporte antes de ARM"));
+  }
+  for (byte c = 0; c < 3; ++c) {
+    AjusteMotor motor;
+    if (Memoria::cargar(Memoria::MOTOR_X + c, motor) && motor.valida()) {
+      ajustesMotor[c] = motor;
+      pasosVuelta[c] = motor.spr;
+    }
+    Perfil p;
+    if (Memoria::cargar(Memoria::PERFIL_X + c, p)) m.dosis.configurar(c, p);
+  }
+}
+
+bool guardarCarro(int pwm, bool invertir) {
+  AjusteCarro nuevo;
+  nuevo.pwm = pwm;
+  nuevo.invertir = invertir;
+  if (!Memoria::guardar(Memoria::CARRO, nuevo)) return false;
+  m.carro.pwmObjetivo = pwm;
+  m.carro.invertir = invertir;
+  m.configCarroValida = true;
+  return true;
+}
 
 void err(const __FlashStringHelper * s) {
   Serial.print(F("ERROR: "));
@@ -57,6 +98,120 @@ bool canal(const char * s, byte & c) {
   return true;
 }
 
+// Decodifica una configuración integral por canal sin aceptar órdenes arbitrarias.
+bool leerAjuste(char ** a, byte n, byte & c, AjusteMotor & ajuste) {
+  // estación dirT dirAg pwm modo on intervalo pausa ciclos retardo pasos spr pps
+  if (n != 13 || !canal(a[0], c)) return false;
+  long dt, da, pwm, modo, on, intervalo, pausa, ciclos, retardo, pasos, spr, pps;
+  if (!direccion(a[1], dt) || !direccion(a[2], da) ||
+      !entero(a[3], pwm, 1, 255) || !entero(a[4], modo, 0, 2) ||
+      !entero(a[5], on, 100, 60000) || !entero(a[6], intervalo, 100, 60000) ||
+      !entero(a[7], pausa, 200, 30000) || !entero(a[8], ciclos, 1, 20) ||
+      !entero(a[9], retardo, 0, 30000) || !entero(a[10], pasos, 1, 100000) ||
+      !entero(a[11], spr, 1, 10000) || !entero(a[12], pps, 1, 1000)) return false;
+  ajuste.dirTornillo = dt;
+  ajuste.patron.direccion = da;
+  ajuste.pwm = pwm;
+  ajuste.patron.modo = modo;
+  ajuste.patron.on = on;
+  ajuste.patron.intervalo = intervalo;
+  ajuste.patron.pausa = pausa;
+  ajuste.ciclos = ciclos;
+  ajuste.retardo = retardo;
+  ajuste.pasos = pasos;
+  ajuste.spr = spr;
+  ajuste.pps = pps;
+  return ajuste.valida();
+}
+
+// La configuración confirmada se reporta junto al estado; no se inventa desde la web.
+void ajustesEstado() {
+  Serial.print(F("CONFIG:"));
+  Serial.print(m.peso.escala(), 6);
+  Serial.print(',');
+  Serial.print(m.carro.pwmObjetivo);
+  Serial.print(',');
+  Serial.println(m.carro.invertir ? 1 : 0);
+  for (byte c = 0; c < 3; ++c) {
+    const AjusteMotor & a = ajustesMotor[c];
+    Serial.print(F("MOTORCFG:"));
+    Serial.print(c);
+    Serial.print(',');
+    Serial.print(a.dirTornillo);
+    Serial.print(',');
+    Serial.print(a.patron.direccion);
+    Serial.print(',');
+    Serial.print(a.pwm);
+    Serial.print(',');
+    Serial.print(a.patron.modo);
+    Serial.print(',');
+    Serial.print(a.patron.on);
+    Serial.print(',');
+    Serial.print(a.patron.intervalo);
+    Serial.print(',');
+    Serial.print(a.patron.pausa);
+    Serial.print(',');
+    Serial.print(a.ciclos);
+    Serial.print(',');
+    Serial.print(a.retardo);
+    Serial.print(',');
+    Serial.print(a.pasos);
+    Serial.print(',');
+    Serial.print(a.spr);
+    Serial.print(',');
+    Serial.println(a.pps);
+  }
+}
+
+// Guardar solo en reposo y desarmado. No se ordena ningún movimiento.
+void configurarMotor(char ** a, byte n) {
+  if (!m.libre() || m.armado || n < 1) {
+    err(F("CFG_REQUIERE_STOP"));
+    return;
+  }
+  if (iguales(a[0], "CAR") && n == 3) {
+    long pwm, invertir;
+    if (entero(a[1], pwm, 1, 255) && entero(a[2], invertir, 0, 1) &&
+        guardarCarro(pwm, invertir)) {
+      Serial.println(F("CFG CAR OK"));
+      ajustesEstado();
+      return;
+    }
+  } else if (iguales(a[0], "MOTOR")) {
+    byte c;
+    AjusteMotor nuevo;
+    if (leerAjuste(a + 1, n - 1, c, nuevo) &&
+        Memoria::guardar(Memoria::MOTOR_X + c, nuevo)) {
+      ajustesMotor[c] = nuevo;
+      Serial.print(F("CFG MOTOR OK "));
+      Serial.println(4 - c);
+      ajustesEstado();
+      return;
+    }
+  } else if (iguales(a[0], "APPLY") && n == 2) {
+    byte c;
+    if (canal(a[1], c) && m.dosis.calibrada(c)) {
+      Perfil p = m.dosis.perfiles[c];
+      const AjusteMotor & aMotor = ajustesMotor[c];
+      // Solo orientación y agitación; la masa y los límites calibrados no cambian.
+      p.direccion = aMotor.dirTornillo;
+      p.pwm = aMotor.pwm;
+      p.on = aMotor.patron.on;
+      p.pausa = aMotor.patron.pausa;
+      p.modoAg = aMotor.patron.modo;
+      p.dirAg = aMotor.patron.direccion;
+      p.intervaloAg = aMotor.patron.intervalo;
+      if (m.dosis.valida(p) && Memoria::guardar(Memoria::PERFIL_X + c, p)) {
+        m.dosis.configurar(c, p);
+        Serial.print(F("CFG APPLY OK "));
+        Serial.println(4 - c);
+        return;
+      }
+    }
+  }
+  err(F("CFG_RANGO_PERFIL_O_MEMORIA"));
+}
+
 // Telemetría DOSIF XCOUNT: pulsos emitidos, pasos/vuelta y objetivo.
 void contador() {
   Serial.print(F("DOSIF XCOUNT "));
@@ -71,7 +226,7 @@ void contador() {
 // Salidas comandadas, no realimentación de giro/caudal.
 void actuadores() {
   Serial.print(F("ACT:"));
-  Serial.print(Pines::VERIFICADO ? 1 : 0);
+  Serial.print(Pines::VERIFICADO && m.configCarroValida ? 1 : 0);
   Serial.print(',');
   Serial.print(digitalRead(Pines::BOMBA) == HIGH ? 1 : 0);
   Serial.print(',');
@@ -128,6 +283,7 @@ void estado() {
     Serial.print(' ');
     Serial.println(m.dosis.perfiles[c].objetivo, 2);
   }
+  if (m.libre()) ajustesEstado();
 }
 
 // Decodifica y valida los campos de perfil GIW o TURNS antes de guardarlos.
@@ -175,7 +331,8 @@ void configurar(char **a, byte n) {
   p.previos = pre;
   p.on = on;
   p.pausa = pause;
-  if (!m.dosis.configurar(c, p)) {
+  if (!m.dosis.valida(p) || !Memoria::guardar(Memoria::PERFIL_X + c, p) ||
+      !m.dosis.configurar(c, p)) {
     err(F("CONF_INVALIDA"));
     return;
   }
@@ -227,14 +384,16 @@ void dosif(char **a, byte n) {
     Serial.println(m.peso.rawActual());
     return;
   }
-  if (iguales(a[0], "CAL") && n == 2 && m.libre()) {
+  if (iguales(a[0], "CAL") && n == 2 && m.libre() && !m.armado) {
     float f;
-    if (!decimal(a[1], f, -1000000, 1000000) || !m.peso.calibrar(f)) {
+    if (!decimal(a[1], f, -1000000, 1000000) || fabs(f) < 0.01f ||
+        !Memoria::guardar(Memoria::FACTOR, f) || !m.peso.calibrar(f)) {
       err(F("CAL_RANGO"));
       return;
     }
     Serial.print(F("DOSIF CAL "));
     Serial.println(f, 6);
+    ajustesEstado();
     return;
   }
   if (iguales(a[0], "TARE") && n == 2 && iguales(a[1], "EMPTY") && m.libre()) {
@@ -267,6 +426,20 @@ void dosif(char **a, byte n) {
   }
   if (!m.listo()) {
     err(F("DOSIF_NO_LISTO"));
+    return;
+  }
+  // Pruebas atómicas: patrón solo o en paralelo con el tornillo.
+  if (iguales(a[0], "TESTPAT") || iguales(a[0], "TESTPAIR")) {
+    byte c;
+    AjusteMotor ajuste;
+    bool conjunto = iguales(a[0], "TESTPAIR");
+    if (leerAjuste(a + 1, n - 1, c, ajuste) &&
+        m.banco.ensayo(m.dosis, c, ajuste, conjunto)) {
+      if (conjunto) pasosVuelta[c] = ajuste.spr;
+      Serial.println(F("DOSIF BUSY"));
+      return;
+    }
+    err(F("TEST_PATRON_RECHAZADO"));
     return;
   }
   // Comandos atómicos de banco web: canal y prueba se validan juntos.
@@ -377,6 +550,10 @@ void comando(char * line) {
     else err(F("ARM BLOQUEADO: comprobar pinout, protecciones fijas y estado"));
     return;
   }
+  if (iguales(a[0], "CFG")) {
+    configurarMotor(a + 1, n - 1);
+    return;
+  }
   if (iguales(a[0], "DOSIF")) {
     dosif(a + 1, n - 1);
     return;
@@ -392,16 +569,24 @@ void comando(char * line) {
     return;
   }
   if (iguales(a[0], "INVERT") && n == 1 && m.libre()) {
-    m.carro.invertir = !m.carro.invertir;
+    if (!guardarCarro(m.carro.pwmObjetivo, !m.carro.invertir)) {
+      err(F("CFG_MEMORIA"));
+      return;
+    }
     Serial.println(F("Sentido de motor invertido"));
+    ajustesEstado();
     return;
   }
   if (iguales(a[0], "SPEED") && n == 2 && m.libre()) {
     long p;
     if (entero(a[1], p, 1, 255)) {
-      m.carro.pwmObjetivo = p;
+      if (!guardarCarro(p, m.carro.invertir)) {
+        err(F("CFG_MEMORIA"));
+        return;
+      }
       Serial.print(F("PWM objetivo: "));
       Serial.println(p);
+      ajustesEstado();
       return;
     }
   }
@@ -429,6 +614,7 @@ void comando(char * line) {
 void setup() {
   Serial.begin(115200);
   m.begin();
+  cargarAjustes();
 }
 
 // Ciclo no bloqueante: recepción serie limitada, máquina de estados y telemetría periódica.

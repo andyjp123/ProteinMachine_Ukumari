@@ -1,0 +1,153 @@
+"""Configuración persistente y ensayos del administrador, sin Arduino ni pagos."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from dosificadora.web.admin import MegaAdmin, Telemetria, VirtualAdmin, comandos
+from dosificadora.web.ciclo import AccionInvalida
+from dosificadora.web.configuracion import CAMPOS, motor_default, sentido_agitador
+from test_admin_web import FakeSerial, frame
+
+
+def motor(**datos):
+    return dict(motor_default(), canal=0, **datos)
+
+
+def config_frame():
+    valores = ",".join(str(motor_default()[k]) for k in CAMPOS)
+    return ("CONFIG:224.000000,135,1\n" +
+            "".join(f"MOTORCFG:{c},{valores}\n" for c in range(3)) +
+            "PROFILE 4 1 25.00\nPROFILE 3 0 25.00\nPROFILE 2 0 25.00\n").encode()
+
+
+class ConfiguracionMotoresTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 10.0
+
+    def reloj(self):
+        return self.now
+
+    def test_validacion_protocolo(self):
+        self.assertEqual(comandos("guardar_carro", dict(pwm=120, invertir=0, confirmar=True)),
+                         ["CFG CAR 120 0"])
+        self.assertEqual(comandos("guardar_motor", motor(confirmar=True)),
+                         ["CFG MOTOR 4 1 1 100 0 3000 3500 500 1 0 400 200 200"])
+        self.assertEqual(comandos("patron", motor())[0],
+                         "DOSIF TESTPAT 4 1 1 100 0 3000 3500 500 1 0 400 200 200")
+        for datos in (motor(dir_agitador=0), motor(modo=2), motor(ciclos=20),
+                      motor(pausa_ms=0), motor(pasos=99999), motor(dir_tornillo=True)):
+            with self.assertRaises(AccionInvalida):
+                comandos("patron", datos)
+        with self.assertRaises(AccionInvalida):
+            comandos("conjunto", motor(retardo_ms=2000))
+        with self.assertRaises(AccionInvalida):
+            comandos("guardar_motor", motor())
+        with self.assertRaises(AccionInvalida):
+            comandos("guardar_carro", dict(pwm=120, invertir=2, confirmar=True))
+
+    def test_tres_patrones(self):
+        m = motor(dir_agitador=-1, on_ms=300, pausa_ms=200, intervalo_ms=1000)
+        for modo, esperado in (
+            (0, [-1, 0, 0, 0, -1]),
+            (1, [-1, 0, 0, 0, 1]),
+            (2, [-1, 0, 1, 0, -1]),
+        ):
+            self.assertEqual([sentido_agitador(dict(m, modo=modo), t)
+                              for t in (100, 350, 550, 850, 1100)], esperado)
+
+    def test_persistencia_virtual_y_reinicio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = Path(tmp) / "ajustes.json"
+            d = VirtualAdmin(self.reloj, config_path=ruta)
+            d.accion("simular", dict(sensor="vaso", valor=0))
+            d.accion("calibrar", dict(factor=-221.5, confirmar=True))
+            d.accion("guardar_carro", dict(pwm=155, invertir=0, confirmar=True))
+            d.accion("guardar_motor", motor(dir_tornillo=-1, dir_agitador=-1, pwm=135,
+                                            modo=2, intervalo_ms=8000, confirmar=True))
+            d.accion("armar", {})
+            d.accion("avance", {})
+            self.assertEqual(d.estado()["act"]["carro_dir"], 1)
+            with self.assertRaises(AccionInvalida):
+                d.accion("guardar_carro", dict(pwm=180, invertir=1, confirmar=True))
+            d.accion("stop", {})
+            nuevo = VirtualAdmin(self.reloj, config_path=ruta)
+            nuevo.tick(False)
+            cfg = nuevo.estado()["configuracion"]
+            self.assertEqual(cfg["factor"], -221.5)
+            self.assertEqual((cfg["pwm"], cfg["invertir"]), (155, 0))
+            self.assertEqual(cfg["motores"][0]["dir_tornillo"], -1)
+            self.assertEqual(cfg["motores"][0]["modo"], 2)
+            self.assertEqual(cfg["motores"][1], motor_default())
+            self.assertFalse(nuevo.e["armado"])
+            self.assertFalse(nuevo.e["tara"])
+            self.assertFalse(nuevo.a["carro_pwm"])
+
+    def test_simulacion_patron_y_stop(self):
+        d = VirtualAdmin(self.reloj)
+        d.accion("armar", {})
+        m = motor(modo=2, dir_agitador=-1, on_ms=300, pausa_ms=200,
+                  intervalo_ms=1000, ciclos=2)
+        d.accion("patron", m)
+        self.assertEqual(d.estado()["act"]["ag_dir"], -1)
+        self.now += .35
+        d.tick(True)
+        self.assertEqual(d.estado()["act"]["ag_pwm"], 0)
+        self.now += .2
+        d.tick(True)
+        self.assertEqual(d.estado()["act"]["ag_dir"], 1)
+        d.accion("stop", {})
+        self.assertEqual(d.a["ag_pwm"], 0)
+        d.accion("armar", {})
+        d.accion("conjunto", dict(m, retardo_ms=100, dir_tornillo=-1))
+        self.assertEqual(d.a["ag_pwm"], 0)
+        self.assertEqual(d.a["eje_dir"], -1)
+        self.now += .15
+        d.tick(True)
+        self.assertEqual(d.a["ag_dir"], -1)
+        d.tick(False)
+        self.assertEqual(d.a["ag_pwm"], 0)
+        self.assertFalse(d.a["eje_activo"])
+
+    def test_telemetria_real_y_compatibilidad(self):
+        t = Telemetria(self.reloj)
+        t.recibir("CONFIG:224,135,1")
+        self.assertIsNone(t.estado()["configuracion"])  # faltan los tres motores
+        for linea in config_frame().decode().splitlines():
+            t.recibir(linea)
+        self.assertEqual(t.estado()["configuracion"]["perfiles"], [1, 0, 0])
+        self.assertEqual(t.estado()["configuracion"]["motores"][2], motor_default())
+        t.recibir("MOTORCFG:2,0,0,0,9,0,0,0,0,0,0,0,0")
+        self.assertEqual(t.estado()["configuracion"]["motores"][2], motor_default())
+        self.now += 2
+        self.assertIsNone(t.estado()["configuracion"])
+
+    def test_real_guardado_requiere_stop_y_firmware(self):
+        d = MegaAdmin("COM5", self.reloj, FakeSerial)
+        d.serial.rx = b"READY UKUMARI_MEGA_V2_AGUA\n" + frame()
+        d.tick(False)
+        with self.assertRaises(AccionInvalida):
+            d.accion("guardar_carro", dict(pwm=140, invertir=0, confirmar=True))
+        d.serial.rx = config_frame()
+        d.tick(False)
+        d.accion("guardar_carro", dict(pwm=140, invertir=0, confirmar=True))
+        self.assertIn("CFG CAR 140 0", d.serial.tx)
+        # No se inventa el nuevo PWM hasta la confirmación por serie.
+        self.assertEqual(d.estado()["configuracion"]["pwm"], 135)
+        self.assertEqual(d.estado()["guardado"]["estado"], "pendiente")
+        with self.assertRaises(AccionInvalida):
+            d.accion("armar", {})
+        d.serial.rx = b"CFG CAR OK\n" + config_frame().replace(b"224.000000,135,1", b"224.000000,140,0")
+        d.tick(False)
+        self.assertEqual(d.estado()["guardado"]["estado"], "ok")
+        self.assertEqual(d.estado()["configuracion"]["pwm"], 140)
+        d.accion("aplicar_perfil", dict(canal=0, confirmar=True))
+        self.assertIn("CFG APPLY 4", d.serial.tx)
+        d.serial.rx = b"CFG APPLY OK 4\n"
+        d.tick(False)
+        with self.assertRaises(AccionInvalida):
+            d.accion("aplicar_perfil", dict(canal=1, confirmar=True))
+        d.serial.rx = frame().replace(b"0 0 0 0 1\n", b"0 1 0 0 1\n") + config_frame()
+        d.tick(True)
+        with self.assertRaises(AccionInvalida):
+            d.accion("guardar_motor", motor(confirmar=True))
+        d.cerrar()
