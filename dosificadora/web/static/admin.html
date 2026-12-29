@@ -164,6 +164,8 @@
                   </label>
                   <label>PWM<input type="number" inputmode="none" id="agPwm" min="1" max="255" value="100"></label>
                 </div>
+                <button data-action="agitador" class="secondary">Probar giro directo · 2 s</button>
+                <small>Usa solo el canal, primer sentido y PWM. Compatible con el firmware Mega V2 anterior.</small>
                 <div class="form-line">
                   <label>Tiempo por sentido (s)<input type="number" inputmode="none" id="duration" min="0.1" max="60" step="any" value="3"></label>
                   <label>Pausa inversión (s)<input type="number" inputmode="none" id="agPause" min="0.2" max="30" step="any" value="0.5"></label>
@@ -174,11 +176,16 @@
                 </div>
                 <label>Retardo del agitador en prueba conjunta (s)<input type="number" inputmode="none" id="agDelay" min="0" max="30" step="any" value="0"></label>
                 <small id="patternHint">Tiempo total: —</small>
+                <button class="secondary" id="ajustarIntervalo" type="button">Usar intervalo mínimo del patrón</button>
                 <div class="button-row">
                   <button data-action="patron">Probar patrón</button>
                   <button data-action="conjunto">Probar conjunto</button>
                 </div>
                 <small>El agitador solo se activa en su canal. La prueba conjunta termina al acabar los pulsos del tornillo.</small>
+                <div class="ag-diagnostic">
+                  <strong id="agSalida">Salida reportada: —</strong>
+                  <small id="agFeedback" role="status">Selecciona ARM y una prueba.</small>
+                </div>
               </div>
               <div class="settings-save">
                 <div class="button-row">

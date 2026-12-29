@@ -12,6 +12,7 @@ CAMPOS = (
     "dir_tornillo", "dir_agitador", "pwm", "modo", "on_ms", "intervalo_ms",
     "pausa_ms", "ciclos", "retardo_ms", "pasos", "spr", "pps",
 )
+CAMPOS_AGITADOR = ("dir_agitador", "pwm", "modo", "on_ms", "intervalo_ms", "pausa_ms", "ciclos")
 LIMITES = (
     (-1, 1), (-1, 1), (1, 255), (0, 2), (100, 60000), (100, 60000),
     (200, 30000), (1, 20), (0, 30000), (1, 100000), (1, 10000), (1, 1000),
@@ -44,6 +45,18 @@ def validar_motor(datos):
 
 def motor_default():
     return dict(zip(CAMPOS, (1, 1, 100, 0, 3000, 3500, 500, 1, 0, 400, 200, 200)))
+
+
+def validar_patron(datos):
+    """Un ensayo de agitación solo no depende de los parámetros del tornillo.
+
+    TESTPAT V2 conserva su formato integral por compatibilidad. Los campos que
+    no ejecuta el firmware se completan con valores válidos, no con el borrador
+    del tornillo. No se cambia ni se guarda el perfil del conjunto.
+    """
+    motor = motor_default()
+    motor.update({k: datos.get(k) for k in CAMPOS_AGITADOR})
+    return validar_motor(motor)
 
 
 def sentido_agitador(motor, tiempo_ms):

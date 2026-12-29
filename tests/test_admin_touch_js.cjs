@@ -38,7 +38,7 @@ function element(id) {
   }
   return elements.get(id);
 }
-const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_motor", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
+const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_motor", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
   const el=element(action);
   el.dataset.action = action;
   return el;
@@ -184,15 +184,28 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await tick();
   assert.deepEqual(requests.at(-1).data,
     {accion:"guardar_motor", canal:0, ...baseMotor, pwm:125, confirmar:true});
+  // El giro directo y el patrón aislado no envían el borrador del tornillo.
+  element("revs").value = "99999";
+  element("agitador").listeners.click();
+  await tick();
+  assert.deepEqual(requests.at(-1).data, {accion:"agitador", canal:0, sentido:-1, pwm:125, ms:2000});
   element("patron").listeners.click();
   await tick();
   assert.equal(requests.at(-1).data.accion, "patron");
   assert.equal(requests.at(-1).data.dir_agitador, -1);
+  assert.equal(requests.at(-1).data.pasos, undefined);
+  assert.equal(requests.at(-1).data.retardo_ms, undefined);
+  element("revs").value = "2";
   element("conjunto").listeners.click();
   await tick();
   assert.equal(requests.at(-1).data.accion, "conjunto");
   assert.equal(requests.at(-1).data.retardo_ms, 100);
-  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión, temperaturas y configuración de motores");
+  run('renderPruebaAgitacion({conectado:true,act:{ag_canal:0,ag_pwm:125,ag_dir:-1},prueba_agitacion:{estado:"aceptada",canal:0,mensaje:"Mega aceptó la prueba."}})');
+  assert.match(element("agSalida").textContent, /PWM 125/);
+  assert.match(element("agFeedback").textContent, /Mega aceptó/);
+  run('renderPruebaAgitacion({conectado:true,act:{ag_canal:-1,ag_pwm:0},prueba_agitacion:{estado:"error",canal:0,mensaje:"Mega: ERROR: TEST_PATRON_RECHAZADO"}})');
+  assert.match(element("agFeedback").textContent, /TEST_PATRON_RECHAZADO/);
+  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión, temperaturas, configuración y diagnóstico de agitadores");
 })().catch(error=>{
   console.error(error);
   process.exitCode = 1;

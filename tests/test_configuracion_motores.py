@@ -35,15 +35,56 @@ class ConfiguracionMotoresTest(unittest.TestCase):
         self.assertEqual(comandos("patron", motor())[0],
                          "DOSIF TESTPAT 4 1 1 100 0 3000 3500 500 1 0 400 200 200")
         for datos in (motor(dir_agitador=0), motor(modo=2), motor(ciclos=20),
-                      motor(pausa_ms=0), motor(pasos=99999), motor(dir_tornillo=True)):
+                      motor(pausa_ms=0)):
             with self.assertRaises(AccionInvalida):
                 comandos("patron", datos)
+        # Una prueba aislada no debe depender del borrador del tornillo.
+        self.assertEqual(comandos("patron", motor(pasos=99999, pps=1, dir_tornillo=True)),
+                         comandos("patron", motor()))
+        with self.assertRaises(AccionInvalida):
+            comandos("conjunto", motor(pasos=99999, pps=1))
         with self.assertRaises(AccionInvalida):
             comandos("conjunto", motor(retardo_ms=2000))
         with self.assertRaises(AccionInvalida):
             comandos("guardar_motor", motor())
         with self.assertRaises(AccionInvalida):
             comandos("guardar_carro", dict(pwm=120, invertir=2, confirmar=True))
+
+    def test_giro_directo_con_firmware_v2_anterior(self):
+        d = MegaAdmin("COM5", self.reloj, FakeSerial)
+        d.serial.rx = b"READY UKUMARI_MEGA_V2_AGUA\n" + frame()
+        d.tick(True)
+        self.assertIsNone(d.estado()["configuracion"])
+        d.accion("armar", {})
+        d.serial.rx = b"ARM OK\n" + frame().replace(b"0 0 0 0 1\n", b"0 1 0 0 1\n")
+        d.tick(True)
+        with self.assertRaises(AccionInvalida):
+            d.accion("patron", motor())
+        d.accion("agitador", dict(canal=2, pwm=150, sentido=-1, ms=2000))
+        self.assertIn("DOSIF TESTDC 2 150 -1 2000 200", d.serial.tx)
+        self.assertEqual(d.estado()["prueba_agitacion"]["estado"], "enviada")
+        d.serial.rx = b"DOSIF BUSY\n"
+        d.tick(True)
+        self.assertEqual(d.estado()["prueba_agitacion"]["estado"], "aceptada")
+        d.serial.rx = b"DOSIF DONE\n"
+        d.tick(True)
+        self.assertEqual(d.estado()["prueba_agitacion"]["estado"], "finalizada")
+        d.cerrar()
+
+    def test_rechazo_real_del_ensayo_visible(self):
+        d = MegaAdmin("COM5", self.reloj, FakeSerial)
+        d.serial.rx = b"READY UKUMARI_MEGA_V2_AGUA\n" + frame() + config_frame()
+        d.tick(True)
+        d.accion("armar", {})
+        d.serial.rx = b"ARM OK\n" + frame().replace(b"0 0 0 0 1\n", b"0 1 0 0 1\n") + config_frame()
+        d.tick(True)
+        d.accion("patron", motor(pasos=99999))
+        self.assertIn("DOSIF TESTPAT 4 1 1 100 0 3000 3500 500 1 0 400 200 200", d.serial.tx)
+        d.serial.rx = b"ERROR: TEST_PATRON_RECHAZADO\n"
+        d.tick(True)
+        self.assertEqual(d.estado()["prueba_agitacion"]["estado"], "error")
+        self.assertIn("TEST_PATRON_RECHAZADO", d.estado()["prueba_agitacion"]["mensaje"])
+        d.cerrar()
 
     def test_tres_patrones(self):
         m = motor(dir_agitador=-1, on_ms=300, pausa_ms=200, intervalo_ms=1000)

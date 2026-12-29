@@ -879,3 +879,21 @@ button {
     grid-column: 1 / -1;
   }
 }
+
+
+/* Diagnóstico visible junto a los botones, incluso al hacer scroll. */
+.ag-diagnostic {
+  display: grid;
+  gap: 5px;
+  background: #0d2021;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ag-diagnostic strong {
+  font-size: 13px;
+}
+.ag-diagnostic small {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

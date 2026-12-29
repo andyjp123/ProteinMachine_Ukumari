@@ -9,7 +9,7 @@ from time import monotonic
 from .ciclo import AccionInvalida
 from .configuracion import (
     CAMPOS, cargar_virtual, entero, guardar_virtual, motor_default,
-    sentido_agitador, validar_motor,
+    sentido_agitador, validar_motor, validar_patron,
 )
 
 VERSION = "UKUMARI_MEGA_V2_AGUA"
@@ -20,6 +20,7 @@ ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
 # Acciones de persistencia/configuración: requieren reposo y STOP explícito.
 CONFIGURAR = ("guardar_carro", "guardar_motor", "aplicar_perfil")
 PATRONES = ("patron", "conjunto")
+ENSAYOS_AGITADOR = ("agitador", *PATRONES)
 
 
 def comandos(accion, d):
@@ -48,7 +49,7 @@ def comandos(accion, d):
         return [f"CFG CAR {pwm} {invertir}"]
     if accion in ("guardar_motor", *PATRONES):
         c = entero(d, "canal", 0, 2)
-        motor = validar_motor(d)
+        motor = validar_patron(d) if accion == "patron" else validar_motor(d)
         if accion == "conjunto" and motor["retardo_ms"] * motor["pps"] >= motor["pasos"] * 1000:
             raise AccionInvalida("El retardo del agitador debe ser menor que la duración del tornillo.")
         if accion == "guardar_motor" and d.get("confirmar") is not True:
@@ -189,6 +190,26 @@ class MegaAdmin:
         self.autorizado = self.arm_pendiente = False
         self.guardado = None
         self._espera_guardado = None
+        self.prueba_agitacion = None
+        self._espera_ensayo_ag = None
+
+    def _resultado_agitacion(self, estado, mensaje):
+        if self.prueba_agitacion:
+            self.prueba_agitacion = dict(self.prueba_agitacion, estado=estado, mensaje=mensaje)
+            self._espera_ensayo_ag = None
+
+    def _recibir_agitacion(self, linea):
+        # Confirmación del firmware, no una estimación de movimiento físico.
+        if not self.prueba_agitacion or self.prueba_agitacion["estado"] not in ("enviada", "aceptada"):
+            return
+        if linea == "DOSIF BUSY" and self.prueba_agitacion["estado"] == "enviada":
+            self._resultado_agitacion("aceptada", "Mega aceptó la prueba. Comprueba PWM y sentido de salida.")
+        elif linea == "DOSIF DONE":
+            self._resultado_agitacion("finalizada", "Mega confirmó el fin de la prueba.")
+        elif linea.startswith("ERROR:"):
+            self._resultado_agitacion("error", "Mega: " + linea)
+        elif linea == "READY " + VERSION:
+            self._resultado_agitacion("error", "El Mega se reinició durante la prueba.")
 
     def _fin_guardado(self, estado, mensaje):
         if self._espera_guardado:
@@ -230,6 +251,7 @@ class MegaAdmin:
                     continue
                 linea = b.decode("ascii", "replace").strip()
                 self._confirmacion_guardado(linea)
+                self._recibir_agitacion(linea)
                 if linea == "ARM OK" and self.arm_pendiente and sesion:
                     self.autorizado = True
                     self.arm_pendiente = False
@@ -243,9 +265,15 @@ class MegaAdmin:
             ahora = self.reloj()
             if self._espera_guardado and ahora >= self._espera_guardado[1]:
                 self._fin_guardado("error", "No llegó la confirmación del Mega; revisa los valores y eventos.")
+            if self._espera_ensayo_ag is not None and ahora >= self._espera_ensayo_ag:
+                self._resultado_agitacion("error", "No llegó DOSIF BUSY; se solicitó STOP. Revisa el firmware y el enlace.")
+                self.autorizado = self.arm_pendiente = False
+                self.enviar("STOP")
             vivo = self.t.estado()["conectado"]
             if self.online and not vivo:
                 self._fin_guardado("error", "Conexión perdida durante el guardado; comprueba los valores al reconectar.")
+                if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
+                    self._resultado_agitacion("error", "Conexión perdida durante la prueba del agitador.")
                 self.autorizado = self.arm_pendiente = False
                 self.enviar("STOP")
                 self.reset = True
@@ -263,6 +291,8 @@ class MegaAdmin:
                 self.ping = ahora
         except (OSError, ValueError) as e:
             self._fin_guardado("error", "Error de conexión durante el guardado.")
+            if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
+                self._resultado_agitacion("error", "Error de conexión durante la prueba del agitador.")
             self.fallo = True
             self.t.ready = False
             self.t.evento("Error serial: " + str(e))
@@ -272,13 +302,19 @@ class MegaAdmin:
         if self.fallo:
             d.update({k: None for k in self.t.datos}, conectado=False, configuracion=None)
         verificado = d["conectado"] and bool(d["act"]["verificado"])
-        return dict(d, modo="mega", autorizado=self.autorizado, pruebas_habilitadas=verificado, guardado=self.guardado)
+        return dict(d, modo="mega", autorizado=self.autorizado,
+                    pruebas_habilitadas=verificado, guardado=self.guardado,
+                    prueba_agitacion=self.prueba_agitacion)
 
     def accion(self, accion, datos):
         ordenes = comandos(accion, datos)
         if accion == "stop":
             self.autorizado = self.arm_pendiente = False
+            if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
+                self._resultado_agitacion("detenida", "STOP solicitado; comprueba las salidas.")
         if accion != "stop":
+            if self._espera_ensayo_ag is not None:
+                raise AccionInvalida("Espera la respuesta del Mega a la prueba del agitador.")
             if self._espera_guardado:
                 raise AccionInvalida("Espera la confirmación del guardado del Mega.")
             d = self.estado()
@@ -318,6 +354,10 @@ class MegaAdmin:
             self.guardado = {"estado": "pendiente", "mensaje": "Esperando confirmación del Mega…"}
         if accion == "armar":
             self.arm_pendiente = True
+        if accion in ENSAYOS_AGITADOR:
+            self.prueba_agitacion = dict(estado="enviada", canal=datos["canal"], accion=accion,
+                                         mensaje="Esperando confirmación DOSIF BUSY del Mega…")
+            self._espera_ensayo_ag = self.reloj() + 2.5
         self.t.evento("Enviado: " + " / ".join(ordenes))
 
     def cerrar(self):
@@ -347,6 +387,7 @@ class VirtualAdmin:
         self.invertir = 1
         self.motores = [motor_default() for _ in range(3)]
         self.patron_activo = None
+        self.prueba_agitacion = None
         if config_path is not None:
             try:
                 cfg = cargar_virtual(config_path)
@@ -383,6 +424,9 @@ class VirtualAdmin:
         self.fin = 0
         self.destino = None
         self.patron_activo = None
+        if self.prueba_agitacion and self.prueba_agitacion["estado"] == "aceptada":
+            estado = ("finalizada" if not desarmar else "error" if mensaje.startswith("ERROR:") else "detenida")
+            self.prueba_agitacion = dict(self.prueba_agitacion, estado=estado, mensaje=mensaje)
         self.t.evento(mensaje)
 
     def tick(self, sesion):
@@ -417,7 +461,8 @@ class VirtualAdmin:
     def estado(self):
         return dict(self.t.estado(), modo="virtual", simulacion=dict(self.seg),
                     autorizado=bool(self.e["armado"]), pruebas_habilitadas=True,
-                    configuracion=dict(self.configuracion(), perfiles=[0, 0, 0]), guardado=self.guardado)
+                    configuracion=dict(self.configuracion(), perfiles=[0, 0, 0]), guardado=self.guardado,
+                    prueba_agitacion=self.prueba_agitacion)
 
     def accion(self, accion, d):
         if accion == "simular":
@@ -489,7 +534,7 @@ class VirtualAdmin:
                 else:
                     self.destino = None
             elif accion in PATRONES:
-                motor = validar_motor(d)
+                motor = validar_patron(d) if accion == "patron" else validar_motor(d)
                 c = d["canal"]
                 conjunto = accion == "conjunto"
                 self.patron_activo = (motor, c, conjunto)
@@ -509,6 +554,9 @@ class VirtualAdmin:
                               pasos=0, objetivo=d["pasos"], spr=d["spr"], pps=d["pps"])
                 self.e["banco"] = 1
                 self.fin = self.inicio + d["pasos"]/d["pps"]
+        if accion in ENSAYOS_AGITADOR:
+            self.prueba_agitacion = dict(estado="aceptada", canal=d["canal"], accion=accion,
+                                         mensaje="Prueba aceptada por el simulador.")
         self.t.evento("Virtual: " + " / ".join(ordenes))
         self.tick(True)
 

@@ -98,6 +98,16 @@ mantiene, pero los nuevos controles requieren el firmware actualizado.
    La acción no cambia objetivo de masa ni pulsos calibrados y no inicia un
    pedido. Repite las comprobaciones de dosificación antes del uso automático.
 
+**Si los agitadores no responden tras actualizar Python:** un Mega con el
+sketch V2 anterior no reconoce TESTPAT/TESTPAIR ni reporta CONFIG/MOTORCFG.
+Subir el firmware actualizado es necesario para probar patrones y guardar
+configuración. **Probar giro directo · 2 s** usa el comando existente TESTDC,
+solo requiere los parámetros de canal, sentido y PWM (además de ARM y las
+protecciones). El patrón aislado tampoco depende de los pasos, velocidad o
+retardo del tornillo. Las salidas y la aceptación o error del Mega aparecen
+junto a los botones; un PWM positivo indica salida comandada, no que el
+motor haya girado físicamente. No se debe cambiar cableado con potencia.
+
 El Mega conserva los ajustes y perfiles en EEPROM incluso tras desconexión.
 Se muestra la confirmación del hardware; enviar un comando no equivale a
 guardarlo. Si la conexión se pierde, revisa los valores reportados. Una

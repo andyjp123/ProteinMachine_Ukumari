@@ -6,7 +6,9 @@ const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1", ir2:"IR 2", ir3:"IR 3"
 const stage = ["Reposo", "Agua", "Viaje a polvo", "Dosificación", "Viaje a entrega", "Recoger", "Retorno", "Transporte manual", "Agua manual", "Dosis manual", "Fallo"];
 let token = "", last = null, timer = null, running = 0, history = [], seenEvents = "";
 let loginPending = false, touch = null;
-let configCache = null, loadedChannel = null;
+let configCache = null, loadedChannel = null, agError = "";
+const agActions = ["agitador", "patron", "conjunto"];
+const agFields = ["agDirection", "agPwm", "agMode", "duration", "agInterval", "agPause", "agCycles"];
 const draftsMotor = new Map();
 const motorFields = ["direction", "agDirection", "agPwm", "agMode", "duration",
   "agInterval", "agPause", "agCycles", "agDelay", "spr", "revs", "pps"];
@@ -52,6 +54,7 @@ function closeSession(message=""){
   last = null;
   configCache = null;
   loadedChannel = null;
+  agError = "";
   draftsMotor.clear();
   history = [];
   seenEvents = "";
@@ -222,14 +225,19 @@ function llenarMotor(c, cfg, restaurarBorrador=true){
   actualizarPatron();
 }
 
+function intervaloMinimo(m){
+  return m.modo === 2 ? 2 * (m.on_ms + m.pausa_ms) :
+    m.modo === 1 ? m.on_ms + m.pausa_ms : m.on_ms;
+}
+
 function actualizarPatron(){
   const m = motorDatos();
-  const minimo = m.modo === 2 ? 2 * (m.on_ms + m.pausa_ms) :
-    m.modo === 1 ? m.on_ms + m.pausa_ms : m.on_ms;
+  const minimo = intervaloMinimo(m);
   const total = m.intervalo_ms * m.ciclos;
   const aviso = m.intervalo_ms < minimo ? "Intervalo mínimo: " + minimo / 1000 + " s." :
     total > 60000 ? "Máximo 60 s de agitación." :
-    "Tiempo total del patrón: " + (total / 1000).toFixed(2) + " s";
+    "Tiempo total del patrón: " + (total / 1000).toFixed(2) + " s" +
+      (m.modo === 1 && m.ciclos < 2 ? " · usa al menos 2 ciclos para invertir." : "");
   put("patternHint", aviso, m.intervalo_ms < minimo || total > 60000 ? "invalid" : "");
 }
 
@@ -245,6 +253,31 @@ $("reloadMotor").addEventListener("click", ()=>{
   put("notice", "Se cargaron los parámetros reportados. No se ha iniciado ningún motor.");
 });
 for (const id of motorFields) $(id).addEventListener("change", actualizarPatron);
+$("ajustarIntervalo").addEventListener("click", ()=>{
+  const minimo = intervaloMinimo(motorDatos()) / 1000;
+  if (minimo >= .1 && minimo <= 60) $("agInterval").value = String(minimo);
+  actualizarPatron();
+});
+
+function errorAgitacion(mensaje){
+  agError = mensaje;
+  put("agFeedback", mensaje, "off");
+  put("notice", mensaje);
+}
+
+function renderPruebaAgitacion(d){
+  const prueba = d.prueba_agitacion, a = d.act;
+  const c = num("channel");
+  const activo = d.conectado && a?.ag_canal === c && a.ag_pwm > 0;
+  const salida = !d.conectado || !a ? "Sin telemetría del Mega" :
+    activo ? "PWM " + a.ag_pwm + " · sentido " + dir(a.ag_dir) : "OFF";
+  put("agSalida", "Salida reportada: " + (axes[c] || "—") + " · " + salida,
+    activo ? "on" : "");
+  if (agError) put("agFeedback", agError, "off");
+  else if (prueba) put("agFeedback", axes[prueba.canal] + " · " + prueba.mensaje,
+    prueba.estado === "error" ? "off" : prueba.estado === "aceptada" ? "on" : "");
+  else put("agFeedback", "Selecciona ARM y una prueba. PWM/sentido no miden el giro físico.");
+}
 
 function renderAjustes(d){
   const c = d.configuracion;
@@ -252,7 +285,10 @@ function renderAjustes(d){
   put("saveResult", resultado?.mensaje || "",
     resultado?.estado === "ok" ? "save-result on" : resultado?.estado === "error" ? "save-result off" : "save-result");
   if (!c){
-    put("configStatus", d.conectado ? "Configuración no disponible durante una prueba o con firmware anterior." :
+    const enPrueba = d.estado && (d.estado.etapa !== 0 || d.estado.banco || d.estado.dosis);
+    put("configStatus", d.conectado ? (enPrueba ?
+      "Configuración no disponible durante la prueba." :
+      "El Mega no reporta ajustes nuevos. Carga UkumariMega.ino para habilitar patrones y guardado; el giro directo V2 sigue disponible.") :
       "Esperando configuración del dispositivo.");
     $("reloadMotor").disabled = true;
     return;
@@ -282,6 +318,7 @@ function render(d){
   const a=d.act, s=d.seguridad, e=d.estado, ir=d.ir, w=d.peso, live=d.conectado;
   renderTemperatura(d.temperaturas);
   renderAjustes(d);
+  renderPruebaAgitacion(d);
   put("source", d.modo === "mega"?"MEGA REAL":"SIMULACIÓN");
   put("connection", live ? (d.modo === "mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
   put("armed", e?(e.armado?"ARMADO":"DESARMADO") + " · " + stage[e.etapa]:"Sin datos", "status " + (e?.armado?"on":""));
@@ -325,7 +362,7 @@ function render(d){
         (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
     else if (["patron", "conjunto"].includes(action)) enabled = armed && !!cfg;
     else if (action === "bomba") enabled = armed && s.hx && s.vaso && ir[4] && e.tara;
-    b.disabled = running || !live || d.guardado?.estado === "pendiente" || !enabled;
+    b.disabled = running || !live || d.guardado?.estado === "pendiente" || d.prueba_agitacion?.estado === "enviada" || !enabled;
   }
   $("simulation").hidden = d.modo !== "virtual";
   for(const id of Object.keys(sensorNames)){
@@ -372,6 +409,11 @@ async function execute(action, data={}){
   const session=token;
   if(!session || (running && action !== "stop"))return;
   running++;
+  if (agActions.includes(action)){
+    agError = "";
+    put("agFeedback", "Enviando prueba al dispositivo…");
+  }
+  if (action === "stop") agError = "";
   try{
     await request("accion", {accion:action, ...data});
     if(token === session){
@@ -381,7 +423,10 @@ async function execute(action, data={}){
         "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
     }
   }catch(e){
-    if(token === session)put("notice", e.message);
+    if(token === session){
+      if (agActions.includes(action)) errorAgitacion(e.message);
+      else put("notice", e.message);
+    }
   }
   finally{
     if(token === session)running--;
@@ -568,13 +613,27 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
     const error=numberError($("speed"), $("speed").value);
     if(error){ put("notice", error); return; }
     d = {pwm:num("speed"), invertir:num("carInvert")};
+  }else if(action === "agitador"){
+    const error=numberError($("agPwm"), $("agPwm").value);
+    if(error){ errorAgitacion(error); return; }
+    // Ensayo corto independiente, usa el comando TESTDC disponible en V2.
+    d = {canal:num("channel"), sentido:num("agDirection"), pwm:num("agPwm"), ms:2000};
   }else if(["guardar_motor", "patron", "conjunto"].includes(action)){
-    for(const id of motorFields){
+    const campos = action === "patron" ? agFields : motorFields;
+    for(const id of campos){
       if(["direction", "agDirection", "agMode"].includes(id))continue;
       const error=numberError($(id), $(id).value);
-      if(error){ put("notice", error); return; }
+      if(error){
+        if (agActions.includes(action)) errorAgitacion(error);
+        else put("notice", error);
+        return;
+      }
     }
     d = motorDatos();
+    if (action === "patron"){
+      // No enviar campos del tornillo o del retardo de la prueba conjunta.
+      for (const k of ["dir_tornillo", "pasos", "spr", "pps", "retardo_ms"]) delete d[k];
+    }
   }else if(action === "aplicar_perfil"){
     d.canal = num("channel");
   }else if(action === "velocidad"){
