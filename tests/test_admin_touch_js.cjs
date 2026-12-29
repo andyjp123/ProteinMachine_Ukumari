@@ -158,6 +158,27 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(element("tempStatus2").textContent, "Lectura caducada");
   run('renderTemperatura(null)');
   assert.equal(element("tempValue1").textContent, "—");
+  // Editar no energiza ni guarda; un Mega ARMADO obliga a hacer STOP.
+  const viaje={conectado:true, tramo:{limite_s:15, valido:true},
+    estado:{etapa:0, armado:1, banco:0, dosis:0}, peso:{tarando:0}};
+  run('tramoCargado=false; renderTramo(' + JSON.stringify(viaje) + ')');
+  assert.equal(element("travelTime").disabled, false);
+  assert.match(element("travelHint").textContent, /PARAR TODO/);
+  assert.match(run('bloqueoGuardarTramo(' + JSON.stringify(viaje) + ')'), /PARAR TODO/);
+  element("travelTime").value = "24";
+  element("travelTime").listeners.input();
+  viaje.estado.armado = 0;
+  run('renderTramo(' + JSON.stringify(viaje) + ')');
+  assert.equal(element("travelTime").value, "24");
+  assert.equal(run('bloqueoGuardarTramo(' + JSON.stringify(viaje) + ')'), "");
+  viaje.estado.etapa = 10;
+  assert.match(run('bloqueoGuardarTramo(' + JSON.stringify(viaje) + ')'), /PARAR TODO/);
+  viaje.estado.etapa = 0;
+  viaje.tramo = null;
+  run('renderTramo(' + JSON.stringify(viaje) + ')');
+  assert.equal(element("travelTime").disabled, false);
+  assert.match(element("travelHint").textContent, /TRAVELCFG/);
+  assert.equal(element("travelSaved").textContent, "Tiempo confirmado: —");
   // Cargar configuración real y comprobar los borradores independientes.
   sandbox.expired = false;
   run('token="motor-session"; last={conectado:true};');

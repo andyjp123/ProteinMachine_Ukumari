@@ -280,7 +280,22 @@ function renderPruebaAgitacion(d){
   else put("agFeedback", "Selecciona ARM y una prueba. PWM/sentido no miden el giro físico.");
 }
 
-function renderAjustes(d){
+// La edición de un borrador es local; solamente guardar requiere STOP.
+function bloqueoGuardarTramo(d){
+  if (!d.conectado || !d.estado || !d.peso)
+    return "Sin telemetría completa. Revisa la conexión del Mega.";
+  if (!d.tramo)
+    return "El dispositivo no reporta TRAVELCFG. Verifica que cargaste UkumariMega.ino actualizado y reinicia el servidor.";
+  if (d.guardado?.estado === "pendiente" || d.prueba_agitacion?.estado === "enviada" || running)
+    return "Espera la confirmación de la operación anterior.";
+  if (d.estado.etapa !== 0 || d.estado.banco || d.estado.dosis || d.peso.tarando)
+    return "Pulsa PARAR TODO y espera a que indique DESARMADO · Reposo.";
+  if (d.estado.armado)
+    return "Puedes editar el valor. Pulsa PARAR TODO antes de guardarlo.";
+  return "";
+}
+
+function renderTramo(d){
   const tramo = d.tramo;
   if (d.conectado && tramo){
     if (!tramoCargado){
@@ -290,10 +305,18 @@ function renderAjustes(d){
     put("travelSaved", tramo.valido ? "Reportado: " + tramo.limite_s + " s por tramo" :
       "Memoria del plazo inválida: guarda un tiempo antes de ARM.", tramo.valido ? "" : "off");
   }else{
-    put("travelSaved", d.conectado ? "Carga UkumariMega.ino actualizado para habilitar este ajuste." :
-      "Esperando configuración del dispositivo.");
+    put("travelSaved", "Tiempo confirmado: —");
   }
-  $("travelTime").disabled = !d.conectado || !tramo || !!d.estado?.armado || d.estado?.etapa !== 0;
+  // Editar el borrador no transmite órdenes ni altera la configuración actual.
+  // Mantenerlo editable (también durante ARM) evita confundir edición y guardado.
+  $("travelTime").disabled = false;
+  const bloqueo = bloqueoGuardarTramo(d);
+  put("travelHint", bloqueo || "Edita el tiempo (1–60 s), pulsa Guardar tiempo y confirma.",
+      bloqueo ? "off" : "");
+}
+
+function renderAjustes(d){
+  renderTramo(d);
   const c = d.configuracion;
   const resultado = d.guardado;
   put("saveResult", resultado?.mensaje || "",
@@ -372,7 +395,7 @@ function render(d){
         (action === "tara" ? w.calibrado : !!cfg);
     else if (["velocidad", "cero"].includes(action)) enabled = idle;
     else if (action === "guardar_tramo")
-      enabled = idle && !e.armado && !w.tarando && !!d.tramo;
+      enabled = !bloqueoGuardarTramo(d);
     else if (["guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action))
       enabled = idle && !e.armado && !w.tarando && !!cfg &&
         (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
@@ -528,6 +551,7 @@ function openNumber(input){
 document.querySelectorAll("#dashboard input[type=number]").forEach(input=>{
   input.addEventListener("click", ()=>openNumber(input));
 });
+$("travelTime").addEventListener("input", ()=>{tramoCargado = true;});
 function keyDraft(key){
   if(touch?.kind !== "number")return;
   const draft=$("numberDraft");
@@ -596,6 +620,7 @@ function applyNumber(){
     return;
   }
   input.value = value;
+  if(input.id === "travelTime")tramoCargado = true;
   if(motorFields.includes(input.id))actualizarPatron();
   hideTouch();
 }
