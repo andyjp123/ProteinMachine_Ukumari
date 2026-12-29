@@ -357,10 +357,73 @@ int main() {
   advance(15500);
   assert(m.etapa == FALLO);
   expectOff();
-  std::cout << "OK timeout de movimiento\n";
+  assert(Serial.log.find("ERROR: CARRO_TIEMPO_TRAMO") != std::string::npos);
+  std::cout << "OK timeout de movimiento sin IR\n";
+
+  // El registro nuevo no afecta al PWM, a la polaridad ni a los perfiles.
+  cmd("STOP");
+  cmd("CFG TRAVEL 2");
+  assert(m.carro.limiteTramoS == 2);
+  cmd("CFG TRAVEL 0");
+  cmd("CFG TRAVEL 61");
+  assert(m.carro.limiteTramoS == 2);
+  prep();
+  cmd("FORWARD");
+  cmd("CFG TRAVEL 5"); // prohibido mientras esté armado/en movimiento
+  assert(m.carro.limiteTramoS == 2);
+  station(0);
+  advance(1100);
+  station(4);
+  station(0);
+  advance(1100);
+  station(3); // más de 2 s totales, pero ambos tramos dentro del plazo
+  assert(m.etapa == MANUAL_CARRO);
+  station(0);
+  advance(1100);
+  station(2);
+  station(0);
+  advance(1100);
+  station(1);
+  assert(m.etapa == IDLE && m.armado);
+  expectOff();
+
+  // También en retorno: el mismo sensor o uno detrás no renuevan el plazo.
+  cmd("HOME");
+  station(0);
+  advance(1000);
+  station(2);
+  station(0);
+  advance(1000);
+  station(2);
+  station(0);
+  station(1); // detección hacia atrás
+  advance(1100);
+  assert(m.etapa == FALLO && !m.armado);
+  expectOff();
+
+  // Comprobar que el IR mantenido no renueva el plazo.
+  cmd("STOP");
+  station(5);
+  cmd("ARM");
+  cmd("FORWARD");
+  advance(2050);
+  assert(m.etapa == FALLO && !m.armado);
+  expectOff();
+
+  cmd("STOP");
+  // La EEPROM debe conservar el último plazo válido si una escritura se corta.
+  EEPROM.limite = 1;
+  cmd("CFG TRAVEL 9");
+  EEPROM.limite = -1;
+  assert(m.carro.limiteTramoS == 2);
+  uint16_t tramoGuardado = 0;
+  assert(Memoria::cargar(Memoria::TRAMO, tramoGuardado) && tramoGuardado == 2);
+  cmd("CFG TRAVEL 15"); // restaurar el valor habitual para el resto de ensayos
+  std::cout << "OK plazo por tramo, IR repetido, avance/retorno y configuracion\n";
   // Configuración persistente, inversión y bloqueo de cambios en marcha.
   cmd("STOP");
   station(5);
+  advance(250); // respetar el tiempo muerto de inversión tras el ensayo anterior
   cmd("CFG CAR 123 0");
   assert(m.carro.pwmObjetivo == 123 && !m.carro.invertir);
   cmd("ARM");
@@ -401,6 +464,7 @@ int main() {
   expectOff();
   assert(!m.armado && !m.peso.tarado() && m.peso.escala() == -224.5f);
   assert(m.carro.pwmObjetivo == 123 && !m.carro.invertir);
+  assert(m.carro.limiteTramoS == 15 && m.configTramoValida);
   assert(ajustesMotor[0].pwm == 125 && ajustesMotor[0].patron.modo == 2);
   assert(m.dosis.perfiles[0].direccion == -1 && m.dosis.perfiles[0].objetivo == 25);
   std::cout << "OK EEPROM: factor, carro, ajuste independiente, perfil y recuperacion de escritura interrumpida\n";
@@ -460,5 +524,17 @@ int main() {
   assert(m.configCarroValida && m.carro.invertir);
   expectOff();
   std::cout << "OK corrupcion de configuracion bloquea ARM hasta reparar\n";
+  // Corrupción del nuevo registro también bloquea ARM, sin perder los otros datos.
+  EEPROM.datos[Memoria::direccion(Memoria::TRAMO, 0)] = 0;
+  EEPROM.datos[Memoria::direccion(Memoria::TRAMO, 1)] = 0;
+  m.~Maquina();
+  new (&m) Maquina();
+  setup();
+  assert(m.configCarroValida && !m.configTramoValida);
+  cmd("ARM");
+  assert(!m.armado);
+  cmd("CFG TRAVEL 25");
+  assert(m.configTramoValida && m.carro.limiteTramoS == 25);
+  expectOff();
   return 0;
 }

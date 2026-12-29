@@ -108,6 +108,16 @@ retardo del tornillo. Las salidas y la aceptación o error del Mega aparecen
 junto a los botones; un PWM positivo indica salida comandada, no que el
 motor haya girado físicamente. No se debe cambiar cableado con potencia.
 
+En **Pruebas manuales → Transporte**, el campo **Tiempo máximo entre sensores (s)**
+permite ajustar el plazo (1–60 s, inicialmente 15 s). Pulsa **PARAR TODO**,
+edita el campo, pulsa **Guardar tiempo** y confirma; comprueba el valor reportado.
+Se aplica a viajes manuales y automáticos. Solo una nueva estación detectada
+en el sentido de avance renueva el plazo; el destino siempre detiene el
+motor. Una detección repetida o fija no evita `ERROR: CARRO_TIEMPO_TRAMO`.
+El ajuste necesita cargar el firmware actualizado. En modo virtual, las
+estaciones se simulan sucesivamente; si cambias un IR durante un viaje, las
+detecciones pasan a ser manuales para probar la detención por tiempo.
+
 El Mega conserva los ajustes y perfiles en EEPROM incluso tras desconexión.
 Se muestra la confirmación del hardware; enviar un comando no equivale a
 guardarlo. Si la conexión se pierde, revisa los valores reportados. Una

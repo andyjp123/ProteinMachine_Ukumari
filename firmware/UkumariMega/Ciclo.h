@@ -18,6 +18,7 @@ class Maquina {
   Etapa etapa = IDLE;
   bool armado = false, retAuto = false;
   bool configCarroValida = true; // se bloquea ARM si ambas copias EEPROM del carro fallan
+    bool configTramoValida = true; // registro independiente para conservar ajustes previos
   byte actual = 0;
   uint32_t desde = 0, ping = 0, ultimaTelem = 0;
   float umbralVaso = 100.0f, umbralVacio = 20.0f;
@@ -53,7 +54,7 @@ class Maquina {
 
   // Condiciones conjuntas de habilitación: verificaciones, ARM, reposo, IR y heartbeat.
   bool listo() const {
-    return Pines::VERIFICADO && configCarroValida && armado && libre() && sensores.cantidad() <= 1 && (uint32_t)(millis() - ping) <= 3000;
+    return Pines::VERIFICADO && configCarroValida && configTramoValida && armado && libre() && sensores.cantidad() <= 1 && (uint32_t)(millis() - ping) <= 3000;
   }
   void heartbeat() {
     ping = millis();
@@ -89,7 +90,7 @@ class Maquina {
 
   // Autoriza pruebas sin iniciar un movimiento; rechaza condiciones incoherentes.
   bool arm() {
-    if (!Pines::VERIFICADO || !configCarroValida || ocupada() || peso.tarando() || sensores.cantidad() > 1) return false;
+    if (!Pines::VERIFICADO || !configCarroValida || !configTramoValida || ocupada() || peso.tarando() || sensores.cantidad() > 1) return false;
     apagarTodo();
     armado = true;
     etapa = IDLE;
@@ -174,7 +175,7 @@ class Maquina {
     }
     carro.tick(sensores);
     if (carro.estado == C_ERROR) {
-      fallo(F("CARRO_TIEMPO_O_SENSOR"));
+      fallo(carro.tiempoAgotado ? F("CARRO_TIEMPO_TRAMO") : F("CARRO_TIEMPO_O_SENSOR"));
       return;
     }
     banco.tick(dosis);

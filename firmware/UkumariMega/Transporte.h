@@ -6,18 +6,21 @@ enum EstadoCarro : byte {
   C_IDLE, C_MOVIENDO, C_LLEGADO, C_ERROR
 };
 
-// Control del carro: destino por IR, polaridad lógica, rampa PWM y tiempo máximo de viaje.
+// Control del carro: destino por IR, polaridad lógica, rampa PWM y tiempo máximo entre detecciones válidas.
 class Transporte {
   MotorDC motor {
     Pines::CARRO_PWM, Pines::CARRO_IN1, Pines::CARRO_IN2
   };
-  uint32_t inicio = 0, ultimaRampa = 0;
-  byte destino = 0;
+  uint32_t inicioTramo = 0, ultimaRampa = 0;
+  byte destino = 0, ultimaEstacion = 0;
   int dir = 0;
   public:
   EstadoCarro estado = C_IDLE;
   bool invertir = true; // mismo valor inicial del firmware anterior, verificar físicamente
   int pwmObjetivo = 135, pwmActual = 0;
+  // Segundos enteros, configurables solo con el equipo detenido y desarmado.
+  uint16_t limiteTramoS = 15;
+  bool tiempoAgotado = false;
   int pwmSalida() const {
     return motor.pwmActual;
   }
@@ -34,7 +37,12 @@ class Transporte {
         !Pines::VERIFICADO || s.cantidad() > 1) return false;
     destino = d;
     dir = direccion;
-    inicio = ultimaRampa = millis();
+    inicioTramo = ultimaRampa = millis();
+    ultimaEstacion = 0;
+    tiempoAgotado = false;
+    // La estación de partida no puede renovar el plazo por permanecer activa
+    // o por volver a detectarse al salir de ella.
+    for (byte i = 1; i <= 5; ++i) if (s.en(i)) ultimaEstacion = i;
     pwmActual = 0;
     motor.stop();
     if (s.en(d)) {
@@ -49,21 +57,28 @@ class Transporte {
   void stop() {
     motor.stop();
     pwmActual = 0;
+    tiempoAgotado = false;
     estado = C_IDLE;
   }
 
   // Retira la salida y deja una indicación de error para el ciclo principal.
-  void error() {
+  void error(bool porTiempo = false) {
     stop();
+    tiempoAgotado = porTiempo;
     estado = C_ERROR;
   }
 
-  // Controla llegada, conflicto de sensores, límite de 15 s y rampa de un punto PWM cada 12 ms.
+  // Controla llegada, conflicto de sensores, plazo por tramo y rampa PWM cada 12 ms.
   void tick(const Sensores & s) {
     if (estado != C_MOVIENDO) return;
     uint32_t now = millis();
-    if (!Pines::VERIFICADO || s.cantidad() > 1 || (uint32_t)(now - inicio) >= 15000UL) {
+    if (!Pines::VERIFICADO || s.cantidad() > 1) {
       error();
+      return;
+    }
+    // Comprobar el plazo ANTES de aceptar una detección tardía.
+    if ((uint32_t)(now - inicioTramo) >= (uint32_t)limiteTramoS * 1000UL) {
+      error(true);
       return;
     }
     if (s.en(destino)) {
@@ -75,6 +90,22 @@ class Transporte {
     if ((dir < 0 && s.en(1)) || (dir > 0 && s.en(5))) {
       error();
       return;
+    }
+    // Solo una estación nueva, en el sentido de avance y antes del destino,
+    // renueva el plazo. Un IR fijo, repetido o detrás del carro no lo prolonga.
+    // La numeración monótona limita el número de renovaciones por viaje.
+    for (byte i = 1; i <= 5; ++i) {
+      if (!s.en(i) || i == ultimaEstacion) continue;
+      bool avance = !ultimaEstacion || (dir < 0 ? i < ultimaEstacion : i > ultimaEstacion);
+      bool antesDestino = dir < 0 ? i > destino : i < destino;
+      if (!antesDestino) {
+        error(); // el carro pasó el destino sin detectarlo
+        return;
+      }
+      if (avance) {
+        ultimaEstacion = i;
+        inicioTramo = now;
+      }
     }
     if ((uint32_t)(now - ultimaRampa) >= 12) {
       ultimaRampa = now;

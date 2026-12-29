@@ -50,6 +50,74 @@ class ConfiguracionMotoresTest(unittest.TestCase):
         with self.assertRaises(AccionInvalida):
             comandos("guardar_carro", dict(pwm=120, invertir=2, confirmar=True))
 
+    def test_plazo_real_guardado_y_compatibilidad(self):
+        for s in (0, 61, True, 2.5, "15"):
+            with self.assertRaises(AccionInvalida):
+                comandos("guardar_tramo", dict(tiempo_tramo_s=s, confirmar=True))
+        with self.assertRaises(AccionInvalida):
+            comandos("guardar_tramo", dict(tiempo_tramo_s=15))
+        d = MegaAdmin("COM5", self.reloj, FakeSerial)
+        d.serial.rx = b"READY UKUMARI_MEGA_V2_AGUA\n" + frame() + config_frame()
+        d.tick(False)
+        self.assertIsNone(d.estado()["tramo"])
+        with self.assertRaises(AccionInvalida):
+            d.accion("guardar_tramo", dict(tiempo_tramo_s=25, confirmar=True))
+        d.serial.rx = b"TRAVELCFG:15,1\n"
+        d.tick(False)
+        d.accion("guardar_tramo", dict(tiempo_tramo_s=25, confirmar=True))
+        self.assertIn("CFG TRAVEL 25", d.serial.tx)
+        self.assertEqual(d.estado()["tramo"]["limite_s"], 15)
+        self.assertEqual(d.estado()["guardado"]["estado"], "pendiente")
+        d.serial.rx = b"CFG TRAVEL OK\nTRAVELCFG:25,1\n"
+        d.tick(False)
+        self.assertEqual(d.estado()["tramo"]["limite_s"], 25)
+        self.assertEqual(d.estado()["guardado"]["estado"], "ok")
+        d.serial.rx = frame().replace(b"0 0 0 0 1\n", b"0 1 0 0 1\n")
+        d.tick(False)
+        with self.assertRaises(AccionInvalida):
+            d.accion("guardar_tramo", dict(tiempo_tramo_s=40, confirmar=True))
+        d.cerrar()
+
+    def test_tramos_virtual_manual_y_persistencia(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = Path(tmp) / "ajustes.json"
+            d = VirtualAdmin(self.reloj, config_path=ruta)
+            d.accion("guardar_tramo", dict(tiempo_tramo_s=2, confirmar=True))
+            d = VirtualAdmin(self.reloj, config_path=ruta)
+            d.tick(True)
+            self.assertEqual(d.estado()["tramo"]["limite_s"], 2)
+            d.accion("armar", {})
+            d.accion("avance", {})
+            d.accion("simular", dict(sensor="ir5", valor=0)) # controlar los IR manualmente
+            self.now += 1.4
+            d.accion("simular", dict(sensor="ir4", valor=1))
+            d.accion("simular", dict(sensor="ir4", valor=0))
+            self.now += 1.4
+            d.accion("simular", dict(sensor="ir3", valor=1))
+            self.assertEqual(d.e["etapa"], 7) # más de 2 s desde el inicio
+            d.accion("simular", dict(sensor="ir3", valor=0))
+            self.now += 1.4
+            d.accion("simular", dict(sensor="ir3", valor=1)) # repetido: no reinicia
+            d.accion("simular", dict(sensor="ir3", valor=0))
+            self.now += .7
+            d.tick(True)
+            self.assertEqual(d.e["etapa"], 10)
+            self.assertFalse(d.e["armado"])
+            self.assertFalse(d.a["carro_pwm"])
+            self.assertIn("ERROR: CARRO_TIEMPO_TRAMO", d.estado()["eventos"])
+
+    def test_tramos_virtual_automaticos(self):
+        d = VirtualAdmin(self.reloj)
+        d.accion("guardar_tramo", dict(tiempo_tramo_s=1, confirmar=True))
+        d.accion("armar", {})
+        d.accion("avance", {})
+        for est in (3, 2, 1, 0):
+            self.now += .75
+            d.tick(True)
+            self.assertEqual(d.ir[est], 1)
+        self.assertEqual(d.e["etapa"], 0)
+        self.assertFalse(d.a["carro_pwm"])
+
     def test_giro_directo_con_firmware_v2_anterior(self):
         d = MegaAdmin("COM5", self.reloj, FakeSerial)
         d.serial.rx = b"READY UKUMARI_MEGA_V2_AGUA\n" + frame()

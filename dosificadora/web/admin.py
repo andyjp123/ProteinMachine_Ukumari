@@ -10,6 +10,7 @@ from .ciclo import AccionInvalida
 from .configuracion import (
     CAMPOS, cargar_virtual, entero, guardar_virtual, motor_default,
     sentido_agitador, validar_motor, validar_patron,
+    TIEMPO_TRAMO_DEFAULT, TIEMPO_TRAMO_MIN, TIEMPO_TRAMO_MAX,
 )
 
 VERSION = "UKUMARI_MEGA_V2_AGUA"
@@ -18,7 +19,7 @@ ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
 
 
 # Acciones de persistencia/configuración: requieren reposo y STOP explícito.
-CONFIGURAR = ("guardar_carro", "guardar_motor", "aplicar_perfil")
+CONFIGURAR = ("guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil")
 PATRONES = ("patron", "conjunto")
 ENSAYOS_AGITADOR = ("agitador", *PATRONES)
 
@@ -47,6 +48,11 @@ def comandos(accion, d):
         if d.get("confirmar") is not True:
             raise AccionInvalida("Confirma el sentido del transporte.")
         return [f"CFG CAR {pwm} {invertir}"]
+    if accion == "guardar_tramo":
+        s = entero(d, "tiempo_tramo_s", TIEMPO_TRAMO_MIN, TIEMPO_TRAMO_MAX)
+        if d.get("confirmar") is not True:
+            raise AccionInvalida("Confirma el tiempo máximo entre sensores.")
+        return [f"CFG TRAVEL {s}"]
     if accion in ("guardar_motor", *PATRONES):
         c = entero(d, "canal", 0, 2)
         motor = validar_patron(d) if accion == "patron" else validar_motor(d)
@@ -88,7 +94,7 @@ class Telemetria:
     def __init__(self, reloj=monotonic):
         self.reloj = reloj
         self.datos = {"ir": None, "seguridad": None, "masa": None, "estado": None, "act": None, "peso": None}
-        self.datos.update(config=None, **{f"motor{i}": None for i in range(3)},
+        self.datos.update(config=None, tramo=None, **{f"motor{i}": None for i in range(3)},
                           **{f"perfil{i}": None for i in range(3)})
         self.tiempos = {}
         self.eventos = deque(maxlen=30)
@@ -119,6 +125,10 @@ class Telemetria:
                 if (isfinite(factor) and (factor == 0 or .01 <= abs(factor) <= 1000000)
                         and 1 <= pwm <= 255 and invertir in (0, 1)):
                     self.guardar("config", dict(factor=factor, pwm=pwm, invertir=invertir))
+            elif linea.startswith("TRAVELCFG:"):
+                segundos, valido = map(int, linea.split(":")[1].split(","))
+                if TIEMPO_TRAMO_MIN <= segundos <= TIEMPO_TRAMO_MAX and valido in (0, 1):
+                    self.guardar("tramo", dict(limite_s=segundos, valido=bool(valido)))
             elif linea.startswith("MOTORCFG:"):
                 v = [int(x) for x in linea.split(":")[1].split(",")]
                 if len(v) == 1 + len(CAMPOS) and v[0] in range(3):
@@ -321,7 +331,10 @@ class MegaAdmin:
             if not d["conectado"]:
                 raise AccionInvalida("Telemetría incompleta o antigua; revisa el firmware y la conexión.")
             if accion in (*CONFIGURAR, "calibrar", *PATRONES):
-                if not d["configuracion"]:
+                if accion == "guardar_tramo":
+                    if not d["tramo"]:
+                        raise AccionInvalida("Actualiza el firmware Mega para ajustar el tiempo entre sensores.")
+                elif not d["configuracion"]:
                     raise AccionInvalida("Actualiza el firmware Mega para configurar motores y patrones.")
                 e, w = d["estado"], d["peso"]
                 if e["etapa"] != 0 or e["banco"] or e["dosis"] or w["tarando"]:
@@ -346,7 +359,8 @@ class MegaAdmin:
         for cmd in ordenes:
             self.enviar(cmd)
         if accion in (*CONFIGURAR, "calibrar"):
-            esperado = {"calibrar": "DOSIF CAL ", "guardar_carro": "CFG CAR OK"}.get(accion)
+            esperado = {"calibrar": "DOSIF CAL ", "guardar_carro": "CFG CAR OK",
+                        "guardar_tramo": "CFG TRAVEL OK"}.get(accion)
             if esperado is None:
                 prefix = "CFG MOTOR OK " if accion == "guardar_motor" else "CFG APPLY OK "
                 esperado = prefix + str(4 - datos["canal"])
@@ -385,6 +399,7 @@ class VirtualAdmin:
         self.factor = 224.0
         self.pwm = 135
         self.invertir = 1
+        self.tiempo_tramo_s = TIEMPO_TRAMO_DEFAULT
         self.motores = [motor_default() for _ in range(3)]
         self.patron_activo = None
         self.prueba_agitacion = None
@@ -392,6 +407,7 @@ class VirtualAdmin:
             try:
                 cfg = cargar_virtual(config_path)
                 self.factor, self.pwm, self.invertir = cfg["factor"], cfg["pwm"], cfg["invertir"]
+                self.tiempo_tramo_s = cfg["tiempo_tramo_s"]
                 self.motores = cfg["motores"]
                 self.e["tara"] = 0  # nunca restaurar una tara al reiniciar
             except FileNotFoundError:
@@ -400,17 +416,23 @@ class VirtualAdmin:
                 self.t.evento("Configuración virtual inválida; se usan valores iniciales.")
         self.inicio = self.fin = 0
         self.destino = None
+        self.tramo_inicio = 0
+        self.ultima_estacion = None
+        self.tramo_auto = False
+        self.proxima_estacion = None
+        self.proxima_deteccion = 0
         self.reset = False
 
     def configuracion(self):
         return dict(factor=self.factor, pwm=self.pwm, invertir=self.invertir,
-                    motores=deepcopy(self.motores))
+                    tiempo_tramo_s=self.tiempo_tramo_s, motores=deepcopy(self.motores))
 
     def guardar(self, **cambios):
         nuevo = dict(self.configuracion(), **cambios)
         if self.config_path is not None:
             guardar_virtual(self.config_path, nuevo)
         self.factor, self.pwm, self.invertir = nuevo["factor"], nuevo["pwm"], nuevo["invertir"]
+        self.tiempo_tramo_s = nuevo["tiempo_tramo_s"]
         self.motores = nuevo["motores"]
         self.guardado = {"estado": "ok", "mensaje": (
             "Configuración virtual guardada en el equipo." if self.config_path is not None
@@ -423,17 +445,42 @@ class VirtualAdmin:
             self.e["armado"] = 0
         self.fin = 0
         self.destino = None
+        self.tramo_auto = False
         self.patron_activo = None
         if self.prueba_agitacion and self.prueba_agitacion["estado"] == "aceptada":
             estado = ("finalizada" if not desarmar else "error" if mensaje.startswith("ERROR:") else "detenida")
             self.prueba_agitacion = dict(self.prueba_agitacion, estado=estado, mensaje=mensaje)
         self.t.evento(mensaje)
 
+    def _tick_transporte(self, ahora):
+        """Simula IR sucesivos; al manipular un IR, el operador controla las detecciones."""
+        if ahora - self.tramo_inicio >= self.tiempo_tramo_s:
+            self.detener("ERROR: CARRO_TIEMPO_TRAMO")
+            self.e["etapa"] = 10
+            return
+        direccion = -1 if self.destino == 0 else 1
+        if self.tramo_auto and ahora >= self.proxima_deteccion:
+            # En demo, una estación cada 0,75 s; no saltar eventos si el sondeo se demora.
+            self.ir = [int(i == self.proxima_estacion) for i in range(5)]
+            self.proxima_estacion += direccion
+            self.proxima_deteccion = ahora + .75
+        estacion = next((i for i, activo in enumerate(self.ir) if activo), None)
+        if estacion is None:
+            return
+        if estacion == self.destino:
+            self.detener("Prueba virtual finalizada", False)
+        elif (self.ultima_estacion is None or
+              (estacion - self.ultima_estacion) * direccion > 0):
+            self.ultima_estacion = estacion
+            self.tramo_inicio = ahora
+
     def tick(self, sesion):
         ahora = self.reloj()
-        if self.fin:
+        if self.fin or self.destino is not None:
             if not sesion or sum(self.ir)>1:
                 self.detener("ERROR: protección de seguridad virtual")
+            elif self.destino is not None:
+                self._tick_transporte(ahora)
             elif self.a["bomba"] and not (self.seg["vaso"] and self.seg["hx"] and self.ir[4]):
                 self.detener("ERROR: vaso, HX711 o estación ausente")
             else:
@@ -448,9 +495,8 @@ class VirtualAdmin:
                 if self.a["eje_activo"]:
                     self.a["pasos"] = min(self.a["objetivo"], int((ahora-self.inicio)*self.a["pps"]))
                 if ahora >= self.fin:
-                    if self.destino is not None:
-                        self.ir = [int(i==self.destino) for i in range(5)]
                     self.detener("Prueba virtual finalizada", False)
+        self.t.guardar("tramo", dict(limite_s=self.tiempo_tramo_s, valido=True))
         self.t.guardar("ir", self.ir)
         self.t.guardar("seguridad", dict(self.seg, hx=int(self.seg["hx"] and self.e["tara"]), vaso=int(self.seg["vaso"] and self.seg["hx"] and self.e["tara"])))
         self.t.guardar("estado", self.e)
@@ -473,6 +519,8 @@ class VirtualAdmin:
                 if sensor == "vaso":
                     self.masa = 105.0 if valor else 0.0
             elif sensor in ("ir1", "ir2", "ir3", "ir4", "ir5"):
+                if self.destino is not None:
+                    self.tramo_auto = False
                 self.ir[int(sensor[-1])-1] = valor
             else:
                 raise AccionInvalida("Sensor inválido.")
@@ -482,19 +530,21 @@ class VirtualAdmin:
         if accion == "stop":
             self.detener()
             return
-        if self.fin:
+        if self.fin or self.destino is not None:
             raise AccionInvalida("Hay una prueba en curso.")
         if accion == "armar":
             if sum(self.ir)>1:
                 raise AccionInvalida("Elimina conflictos IR antes de ARM.")
-            self.e["armado"] = 1
+            self.e.update(etapa=0, armado=1)
         elif accion == "velocidad":
             self.guardar(pwm=d["pwm"])
         elif accion in CONFIGURAR:
-            if self.e["armado"]:
+            if self.e["armado"] or self.e["etapa"] != 0:
                 raise AccionInvalida("Usa PARAR TODO antes de guardar o invertir motores.")
             if accion == "guardar_carro":
                 self.guardar(pwm=d["pwm"], invertir=d["invertir"])
+            elif accion == "guardar_tramo":
+                self.guardar(tiempo_tramo_s=d["tiempo_tramo_s"])
             elif accion == "guardar_motor":
                 motores = deepcopy(self.motores)
                 motores[d["canal"]] = validar_motor(d)
@@ -526,11 +576,17 @@ class VirtualAdmin:
             elif accion in ("inicio", "avance", "retorno"):
                 self.destino = 0 if accion == "avance" else 4
                 if not self.ir[self.destino]:
+                    self.ultima_estacion = next((i for i, activo in enumerate(self.ir) if activo), None)
+                    direccion = -1 if self.destino == 0 else 1
+                    self.tramo_inicio = self.inicio
+                    self.tramo_auto = True
+                    partida = self.ultima_estacion if self.ultima_estacion is not None else (4 if direccion < 0 else 0)
+                    self.proxima_estacion = partida + direccion
+                    self.proxima_deteccion = self.inicio + .75
                     self.ir = [0]*5
                     salida_dir = (-1 if self.destino == 0 else 1) * (1 if self.invertir else -1)
                     self.a.update(carro_pwm=self.pwm, carro_dir=salida_dir)
                     self.e["etapa"] = 7
-                    self.fin = self.inicio + 3
                 else:
                     self.destino = None
             elif accion in PATRONES:

@@ -39,6 +39,14 @@ void cargarAjustes() {
     m.configCarroValida = false;
     Serial.println(F("ERROR: CFG_CARRO_DANADA; revisar y guardar transporte antes de ARM"));
   }
+  // Registro nuevo: actualizar el firmware no invalida la polaridad ni el PWM guardados.
+  uint16_t segundos = 0;
+  if (Memoria::cargar(Memoria::TRAMO, segundos) && segundos >= 1 && segundos <= 60) {
+    m.carro.limiteTramoS = segundos;
+  } else if (Memoria::tieneDatos(Memoria::TRAMO)) {
+    m.configTramoValida = false;
+    Serial.println(F("ERROR: CFG_TRAMO_DANADA; guardar tiempo entre sensores antes de ARM"));
+  }
   for (byte c = 0; c < 3; ++c) {
     AjusteMotor motor;
     if (Memoria::cargar(Memoria::MOTOR_X + c, motor) && motor.valida()) {
@@ -124,6 +132,14 @@ bool leerAjuste(char ** a, byte n, byte & c, AjusteMotor & ajuste) {
   return ajuste.valida();
 }
 
+// Registro independiente: conserva compatibilidad con CONFIG y MOTORCFG anteriores.
+void estadoTramo() {
+  Serial.print(F("TRAVELCFG:"));
+  Serial.print(m.carro.limiteTramoS);
+  Serial.print(',');
+  Serial.println(m.configTramoValida ? 1 : 0);
+}
+
 // La configuración confirmada se reporta junto al estado; no se inventa desde la web.
 void ajustesEstado() {
   Serial.print(F("CONFIG:"));
@@ -177,6 +193,16 @@ void configurarMotor(char ** a, byte n) {
       ajustesEstado();
       return;
     }
+  } else if (iguales(a[0], "TRAVEL") && n == 2) {
+    long segundos;
+    if (entero(a[1], segundos, 1, 60) &&
+        Memoria::guardar(Memoria::TRAMO, (uint16_t) segundos)) {
+      m.carro.limiteTramoS = segundos;
+      m.configTramoValida = true;
+      Serial.println(F("CFG TRAVEL OK"));
+      estadoTramo();
+      return;
+    }
   } else if (iguales(a[0], "MOTOR")) {
     byte c;
     AjusteMotor nuevo;
@@ -226,7 +252,7 @@ void contador() {
 // Salidas comandadas, no realimentación de giro/caudal.
 void actuadores() {
   Serial.print(F("ACT:"));
-  Serial.print(Pines::VERIFICADO && m.configCarroValida ? 1 : 0);
+  Serial.print(Pines::VERIFICADO && m.configCarroValida && m.configTramoValida ? 1 : 0);
   Serial.print(',');
   Serial.print(digitalRead(Pines::BOMBA) == HIGH ? 1 : 0);
   Serial.print(',');
@@ -283,6 +309,7 @@ void estado() {
     Serial.print(' ');
     Serial.println(m.dosis.perfiles[c].objetivo, 2);
   }
+  estadoTramo();
   if (m.libre()) ajustesEstado();
 }
 

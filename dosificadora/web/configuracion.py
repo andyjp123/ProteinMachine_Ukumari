@@ -13,6 +13,9 @@ CAMPOS = (
     "pausa_ms", "ciclos", "retardo_ms", "pasos", "spr", "pps",
 )
 CAMPOS_AGITADOR = ("dir_agitador", "pwm", "modo", "on_ms", "intervalo_ms", "pausa_ms", "ciclos")
+TIEMPO_TRAMO_DEFAULT = 15
+TIEMPO_TRAMO_MIN = 1
+TIEMPO_TRAMO_MAX = 60
 LIMITES = (
     (-1, 1), (-1, 1), (1, 255), (0, 2), (100, 60000), (100, 60000),
     (200, 30000), (1, 20), (0, 30000), (1, 100000), (1, 10000), (1, 1000),
@@ -93,7 +96,10 @@ def cargar_virtual(ruta):
     invertir = entero(datos, "invertir", 0, 1)
     if not isinstance(datos["motores"], list) or len(datos["motores"]) != 3:
         raise ValueError("Se necesitan tres configuraciones de motor.")
-    return dict(factor=factor, pwm=pwm, invertir=invertir,
+    # Los JSON anteriores no contienen el ajuste; conservar sus otros valores.
+    tiempo = entero(dict(tiempo_tramo_s=datos.get("tiempo_tramo_s", TIEMPO_TRAMO_DEFAULT)),
+                    "tiempo_tramo_s", TIEMPO_TRAMO_MIN, TIEMPO_TRAMO_MAX)
+    return dict(factor=factor, pwm=pwm, invertir=invertir, tiempo_tramo_s=tiempo,
                 motores=[validar_motor(m) for m in datos["motores"]])
 
 

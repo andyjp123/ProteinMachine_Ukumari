@@ -38,7 +38,7 @@ function element(id) {
   }
   return elements.get(id);
 }
-const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_motor", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
+const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_tramo", "guardar_motor", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
   const el=element(action);
   el.dataset.action = action;
   return el;
@@ -49,10 +49,12 @@ const speed=element("speed");
 speed.min = "1";
 speed.max = "255";
 speed.value = "135";
+const travel=element("travelTime");
+travel.min = "1"; travel.max = "60"; travel.step = "1"; travel.value = "15";
 const document={
     getElementById:element,
     createElement:()=>element("dynamic" + elements.size),
-    querySelectorAll:selector=>selector === "[data-action]"?buttons:[factor, speed],
+    querySelectorAll:selector=>selector === "[data-action]"?buttons:[factor, speed, travel],
     addEventListener(){}
 };
 const sandbox = vm.createContext({
@@ -118,6 +120,13 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   run('keyDraft("clear");keyDraft("2");keyDraft("0");keyDraft("5");');
   element("numberCancel").listeners.click();
   assert.equal(speed.value, "135");
+
+  travel.value = "25";
+  element("guardar_tramo").listeners.click();
+  assert.equal(element("confirmPanel").hidden, false);
+  element("confirmAccept").listeners.click();
+  await tick();
+  assert.deepEqual(requests.at(-1).data, {accion:"guardar_tramo", tiempo_tramo_s:25, confirmar:true});
 
   // STOP sigue operativo y descarta la operación pendiente.
   element("armar").listeners.click();

@@ -6,7 +6,7 @@ const sensorNames = {vaso:"Vaso", hx:"HX711", ir1:"IR 1", ir2:"IR 2", ir3:"IR 3"
 const stage = ["Reposo", "Agua", "Viaje a polvo", "Dosificación", "Viaje a entrega", "Recoger", "Retorno", "Transporte manual", "Agua manual", "Dosis manual", "Fallo"];
 let token = "", last = null, timer = null, running = 0, history = [], seenEvents = "";
 let loginPending = false, touch = null;
-let configCache = null, loadedChannel = null, agError = "";
+let configCache = null, loadedChannel = null, agError = "", tramoCargado = false;
 const agActions = ["agitador", "patron", "conjunto"];
 const agFields = ["agDirection", "agPwm", "agMode", "duration", "agInterval", "agPause", "agCycles"];
 const draftsMotor = new Map();
@@ -53,6 +53,7 @@ function closeSession(message=""){
   token = "";
   last = null;
   configCache = null;
+  tramoCargado = false;
   loadedChannel = null;
   agError = "";
   draftsMotor.clear();
@@ -280,6 +281,19 @@ function renderPruebaAgitacion(d){
 }
 
 function renderAjustes(d){
+  const tramo = d.tramo;
+  if (d.conectado && tramo){
+    if (!tramoCargado){
+      $("travelTime").value = String(tramo.limite_s);
+      tramoCargado = true;
+    }
+    put("travelSaved", tramo.valido ? "Reportado: " + tramo.limite_s + " s por tramo" :
+      "Memoria del plazo inválida: guarda un tiempo antes de ARM.", tramo.valido ? "" : "off");
+  }else{
+    put("travelSaved", d.conectado ? "Carga UkumariMega.ino actualizado para habilitar este ajuste." :
+      "Esperando configuración del dispositivo.");
+  }
+  $("travelTime").disabled = !d.conectado || !tramo || !!d.estado?.armado || d.estado?.etapa !== 0;
   const c = d.configuracion;
   const resultado = d.guardado;
   put("saveResult", resultado?.mensaje || "",
@@ -357,6 +371,8 @@ function render(d){
       enabled = idle && !e.armado && w.raw_valido && !w.tarando && !s.vaso &&
         (action === "tara" ? w.calibrado : !!cfg);
     else if (["velocidad", "cero"].includes(action)) enabled = idle;
+    else if (action === "guardar_tramo")
+      enabled = idle && !e.armado && !w.tarando && !!d.tramo;
     else if (["guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action))
       enabled = idle && !e.armado && !w.tarando && !!cfg &&
         (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
@@ -417,7 +433,7 @@ async function execute(action, data={}){
   try{
     await request("accion", {accion:action, ...data});
     if(token === session){
-      const guardar = ["calibrar", "guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action);
+      const guardar = ["calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil"].includes(action);
       put("notice", guardar ?
         "Solicitud de guardado enviada. Comprueba los valores reportados y la confirmación en Eventos." :
         "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
@@ -465,6 +481,7 @@ function confirmAction(action, data, opener){
   tara:["Tarar carro vacío", "Confirma que la plataforma está completamente vacía y estable."],
   calibrar:["Confirmar calibración", "Confirma que el factor se obtuvo mediante calibración física. Se guardará y se invalidará la tara anterior."],
   guardar_carro:["Guardar transporte", "Confirma la polaridad del motor. No iniciará un movimiento. Comprueba la dirección física con las protecciones instaladas antes de preparar pedidos."],
+  guardar_tramo:["Guardar tiempo entre sensores", "El nuevo límite será de " + data.tiempo_tramo_s + " s por tramo. Se aplica al próximo viaje; verifica el tiempo real de recorrido y las protecciones."],
   guardar_motor:["Guardar conjunto", "Guarda los ajustes de ensayo de este sabor sin energizar motores. El perfil automático no cambia."],
   aplicar_perfil:["Actualizar perfil automático", "Se copiarán los ajustes ya guardados de giro y agitación al perfil calibrado del sabor. Verifica la dosificación física antes de realizar pedidos."]
   };
@@ -613,6 +630,10 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
     const error=numberError($("speed"), $("speed").value);
     if(error){ put("notice", error); return; }
     d = {pwm:num("speed"), invertir:num("carInvert")};
+  }else if(action === "guardar_tramo"){
+    const error=numberError($("travelTime"), $("travelTime").value);
+    if(error){ put("notice", error); return; }
+    d.tiempo_tramo_s = num("travelTime");
   }else if(action === "agitador"){
     const error=numberError($("agPwm"), $("agPwm").value);
     if(error){ errorAgitacion(error); return; }
@@ -646,7 +667,7 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
     d = {canal:num("channel"), sentido:num("direction"), spr:num("spr"),
          pasos:Math.round(num("revs") * num("spr")), pps:num("pps")};
   }
-  if (["armar", "tara", "calibrar", "guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action)){
+  if (["armar", "tara", "calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil"].includes(action)){
     if(action !== "armar")d.confirmar = true;
     confirmAction(action, d, b);
     return;

@@ -9,7 +9,7 @@
 namespace Memoria {
   constexpr int TAM = 128;
   constexpr uint16_t FIRMA = 0x554B;  // versión del formato EEPROM
-  enum Grupo : byte { FACTOR, CARRO, MOTOR_X, MOTOR_Y, MOTOR_Z, PERFIL_X, PERFIL_Y, PERFIL_Z };
+  enum Grupo : byte { FACTOR, CARRO, MOTOR_X, MOTOR_Y, MOTOR_Z, PERFIL_X, PERFIL_Y, PERFIL_Z, TRAMO }; // nuevo registro, sin mover los anteriores
 
   template <typename T> struct Registro {
     uint16_t firma;

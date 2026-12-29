@@ -110,6 +110,14 @@
               </div>
               <button data-action="guardar_carro" class="secondary">Guardar transporte</button>
               <small id="carSaved">Configuración reportada: —</small>
+              <div class="form-line">
+                <label>Tiempo máximo entre sensores (s)
+                  <input type="number" inputmode="none" id="travelTime" min="1" max="60" step="1" value="15">
+                </label>
+                <button data-action="guardar_tramo" class="secondary">Guardar tiempo</button>
+              </div>
+              <small id="travelSaved">Esperando configuración del dispositivo.</small>
+              <small>El plazo se reinicia al detectar una nueva estación en el sentido del viaje. Si vence, se detiene la banda.</small>
               <small>Usa PARAR TODO antes de invertir. El destino conserva su sensor de llegada.</small>
               <div class="button-row">
                 <button data-action="avance">← Estación 1</button>
@@ -200,7 +208,7 @@
             </div>
           </section>
           <section class="panel" id="simulation" hidden>
-            <h2>Simulación de entradas</h2><p class="hint">Solo en modo virtual; no modifica pines físicos.</p><div id="switches" class="switches"></div>
+            <h2>Simulación de entradas</h2><p class="hint">Solo en modo virtual; no modifica pines físicos. Al cambiar un IR durante un viaje, controlas manualmente las detecciones.</p><div id="switches" class="switches"></div>
           </section>
           <section class="panel log">
             <h2>Eventos del sistema</h2>

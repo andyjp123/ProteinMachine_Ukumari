@@ -126,16 +126,25 @@ web comprueba la telemetría `CONFIG`/`MOTORCFG` para detectar el soporte actual
 
 ```text
 CFG CAR <pwm> <invertir>
+CFG TRAVEL <segundos>
 CFG MOTOR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 CFG APPLY <estacion>
 DOSIF TESTPAT <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 DOSIF TESTPAIR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 ```
 
-- `CFG CAR`, `CFG MOTOR`, `CFG APPLY`: exclusivamente en reposo desarmado.
+- `CFG CAR`, `CFG TRAVEL`, `CFG MOTOR`, `CFG APPLY`: exclusivamente en reposo desarmado.
   `invertir=1` usa IN2 HIGH hacia estación 1; `invertir=0`, IN1 HIGH.
   El destino lógico y su IR no cambian. Verificar la correspondencia física
   antes de autorizar movimiento.
+- `CFG TRAVEL` guarda 1–60 segundos enteros por tramo (15 por defecto).
+  Se renueva al detectar una estación distinta, en el sentido del movimiento
+  y antes del destino. El IR de partida, los repetidos, los que quedan detrás
+  y los conflictos no prolongan el plazo. El destino detiene el motor.
+  Si vence el plazo, `ERROR: CARRO_TIEMPO_TRAMO` desarma y apaga salidas.
+  Se guarda en un grupo EEPROM nuevo sin alterar registros anteriores.
+  STATUS reporta `TRAVELCFG:segundos,valido`, incluso en movimiento;
+  `CFG TRAVEL OK` confirma el guardado.
 - Los signos +1/-1 de tornillo y agitador son independientes y representan
   polaridad lógica (no un sentido horario observado).
 - Modo 0: sentido fijo (activo durante on_ms; inactivo el resto del intervalo).
@@ -230,8 +239,8 @@ confirmada por masa baja estable. Si RETURN_ON, retorna con heartbeat vigente y
 sistema armado; por defecto permanece en estación 1 listo para HOME. Si HX711
 pierde señal, se interrumpe el pedido. Las guardas fijas deben separar al usuario
 de los mecanismos durante todo el movimiento, incluido el retorno. Se conservan
-el filtro IR de 15 ms, exclusión de sensores contradictorios, límite de 15 s de
-transporte, watchdog y STOP global.
+el filtro IR de 15 ms, exclusión de sensores contradictorios, plazo configurable
+entre sensores (15 s iniciales), watchdog y STOP global.
 
 Telemetría: `SENS:1,0,0,0,0` (ejemplo posición), `SAFE:vaso,hx`
 (1 = vaso presente o HX con lectura válida), `DOSIF MASS ms instant promedio pwm x_activo`
