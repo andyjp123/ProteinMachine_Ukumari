@@ -10,6 +10,10 @@ let configCache = null, loadedChannel = null, agError = "", tramoCargado = false
 const agActions = ["agitador", "patron", "conjunto"];
 const agFields = ["agDirection", "agPwm", "agMode", "duration", "agInterval", "agPause", "agCycles"];
 const draftsMotor = new Map();
+const draftsDose = new Map();
+let doseCache = [null, null, null], loadedDose = null, loadedDoseSpr = null, activeTab = "general", feedbackAction = null;
+const doseFields = ["doseMode", "doseTarget", "doseCut", "doseTolerance", "doseLimit", "doseTail", "doseSpeed", "dosePrime"];
+const saveActions = ["calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "aplicar_perfil"];
 const motorFields = ["direction", "agDirection", "agPwm", "agMode", "duration",
   "agInterval", "agPause", "agCycles", "agDelay", "spr", "revs", "pps"];
 // Helpers de presentación: los valores ausentes se muestran sin inventar telemetría.
@@ -47,6 +51,21 @@ async function request(path, data, keepalive=false) {
   }
   return json;
 }
+// Cambiar de pestaña solo modifica visibilidad: no envía órdenes y el sondeo continúa.
+function selectTab(id){
+  activeTab = id;
+  for (const b of document.querySelectorAll("[data-tab]"))
+    b.setAttribute("aria-pressed", String(b.dataset.tab === id));
+  for (const panel of document.querySelectorAll("[data-systems]"))
+    panel.hidden = !panel.dataset.systems.split(" ").includes(id) ||
+      (panel.id === "simulation" && last?.modo !== "virtual");
+}
+for (const b of document.querySelectorAll("[data-tab]"))
+  b.addEventListener("click", ()=>{
+    selectTab(b.dataset.tab);
+    if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+  });
+
 // Limpiar estado local y regresar al acceso cuando termina la sesión.
 function closeSession(message=""){
   hideTouch(false);
@@ -57,6 +76,14 @@ function closeSession(message=""){
   loadedChannel = null;
   agError = "";
   draftsMotor.clear();
+  draftsDose.clear();
+  doseCache = [null, null, null];
+  loadedDose = null;
+  loadedDoseSpr = null;
+  feedbackAction = null;
+  for (const b of document.querySelectorAll("[data-action]")) delete b.dataset.feedback;
+  $("armed").hidden = true;
+  selectTab("general");
   history = [];
   seenEvents = "";
   running = 0;
@@ -90,6 +117,8 @@ $("loginForm").addEventListener("submit", async e=>{
     token = res.token;
     $("pin").value = "";
     $("dashboard").hidden = false;
+    $("armed").hidden = false;
+    selectTab("general");
     $("login").hidden = true;
     $("stop").hidden = false;
     $("logout").hidden = false;
@@ -242,10 +271,95 @@ function actualizarPatron(){
   put("patternHint", aviso, m.intervalo_ms < minimo || total > 60000 ? "invalid" : "");
 }
 
+// Usar los pasos por vuelta CONFIRMADOS, no el borrador del ensayo manual.
+function doseSpr(c=num("channel")){
+  return configCache?.motores?.[c]?.spr || null;
+}
+function doseDatos(){
+  const modo = num("doseMode"), spr = doseSpr();
+  return {canal:num("channel"), modo_dosis:modo, objetivo_g:num("doseTarget"),
+    corte_g:modo === 1 ? num("doseCut") : num("doseTarget"),
+    tolerancia_g:num("doseTolerance"),
+    limite_pasos:Math.round(num("doseLimit") * spr),
+    cola_pasos:modo === 1 ? Math.round(num("doseTail") * spr) : 0,
+    velocidad_pps:num("doseSpeed"), previos:num("dosePrime")};
+}
+function actualizarDosis(){
+  const d = doseDatos(), spr = doseSpr();
+  const giw = d.modo_dosis === 1;
+  $("doseCut").disabled = !giw;
+  $("doseTail").disabled = !giw;
+  const invalid = !spr || !d.objetivo_g || d.tolerancia_g > d.objetivo_g ||
+    (giw && (!d.corte_g || d.corte_g > d.objetivo_g)) ||
+    d.limite_pasos < 1 || d.limite_pasos + d.cola_pasos > 1000000;
+  const masa = giw && d.corte_g != null && d.objetivo_g != null ?
+    " · residual previsto: " + Number((d.objetivo_g - d.corte_g).toFixed(3)) + " g" : "";
+  put("dosePreview", !spr ? "Esperando pasos/vuelta guardados." :
+    invalid ? "Define el límite calibrado y comprueba masa, corte, tolerancia y pulsos." :
+    "Alimentación: " + d.limite_pasos + " pulsos · cola: " + d.cola_pasos +
+      " pulsos (" + spr + " pasos/vuelta)" + masa, invalid ? "off" : "");
+}
+function llenarDosis(c, restaurar=true){
+  const p = doseCache[c], spr = doseSpr(c);
+  if (!p || !spr) return;
+  const valores = {doseMode:p.modo_dosis || 1, doseTarget:p.objetivo_g,
+    doseCut:p.corte_g, doseTolerance:p.tolerancia_g,
+    doseLimit:p.limite_pasos ? p.limite_pasos / spr : "",
+    doseTail:p.cola_pasos / spr, doseSpeed:p.velocidad_pps, dosePrime:p.previos};
+  const guardado = restaurar && draftsDose.get(c);
+  const borrador = guardado?.spr === spr ? guardado.valores : null;
+  for(const id of doseFields) $(id).value = String(borrador ? borrador[id] : valores[id]);
+  loadedDose = c;
+  loadedDoseSpr = spr;
+  actualizarDosis();
+}
+function bloqueoPerfil(d){
+  const c = num("channel"), e = d.estado, w = d.peso;
+  if (!d.conectado) return "Sin telemetría completa.";
+  if (!d.perfiles_dosis?.[c] || !d.configuracion) return "Perfil no reportado. Carga el firmware actualizado o espera a que termine la prueba.";
+  if (e?.armado || e?.etapa !== 0 || e?.banco || e?.dosis || w?.tarando)
+    return "Pulsa PARAR TODO y espera DESARMADO · Reposo antes de guardar.";
+  if (d.guardado?.estado === "pendiente" || running) return "Esperando confirmación.";
+  return "";
+}
+function renderDosis(d){
+  const c = num("channel"), perfiles = d.conectado ? (d.perfiles_dosis || []) : [];
+  for(let i=0;i<3;i++) if(perfiles[i])doseCache[i] = perfiles[i];
+  if (perfiles[c] && doseSpr(c) && (loadedDose !== c || loadedDoseSpr !== doseSpr(c))){
+    llenarDosis(c);
+  }
+  const p = perfiles[c];
+  const modo = p?.modo_dosis === 1 ? "Ganancia de peso" : "Por vueltas";
+  put("profileSaved", !p ? "Perfil sin telemetría actual" :
+    !p.modo_dosis ? "SIN CALIBRAR · define límites medidos antes de usar en pedidos" :
+    "Guardado · " + modo + " · " + p.objetivo_g + " g" +
+      (p.modo_dosis === 1 ? " · corte " + p.corte_g + " g" : "") +
+      " · ±" + p.tolerancia_g + " g", p && !p.modo_dosis ? "profile-status off" : "profile-status");
+  put("doseMotion", p && p.modo_dosis ? "Perfil automático: tornillo " + dir(p.dir_tornillo) +
+    " · " + p.velocidad_pps + " pasos/s · agitador " + dir(p.dir_agitador) +
+    " · PWM " + p.pwm + " · " + ["fijo","alternado","ambos sentidos"][p.modo] +
+    " · " + p.on_ms/1000 + " s / " + p.intervalo_ms/1000 + " s" : "Patrón: al crear el perfil se usan los ajustes de motor guardados.");
+  $("reloadDose").disabled = !p || !doseSpr(c);
+  const bloqueo = bloqueoPerfil(d);
+  const g = d.guardado?.accion === "guardar_perfil" ? d.guardado : null;
+  put("doseFeedback", bloqueo || g?.mensaje || "Guarda los parámetros calibrados. No inicia ningún motor.",
+    bloqueo ? "off" : g?.estado === "ok" ? "on" : g?.estado === "error" ? "off" : "");
+}
+$("reloadDose").addEventListener("click", ()=>{
+  const c = num("channel");
+  draftsDose.delete(c);
+  llenarDosis(c, false);
+});
+for (const id of doseFields) $(id).addEventListener("change", actualizarDosis);
+
 $("channel").addEventListener("change", ()=>{
   if (loadedChannel !== null)
     draftsMotor.set(loadedChannel, Object.fromEntries(motorFields.map(id=>[id, $(id).value])));
   llenarMotor(num("channel"), configCache);
+  if (loadedDose !== null)
+    draftsDose.set(loadedDose, {spr:loadedDoseSpr, valores:Object.fromEntries(doseFields.map(id=>[id, $(id).value]))});
+  loadedDose = null;
+  llenarDosis(num("channel"));
 });
 $("reloadMotor").addEventListener("click", ()=>{
   const c = num("channel");
@@ -355,6 +469,7 @@ function render(d){
   const a=d.act, s=d.seguridad, e=d.estado, ir=d.ir, w=d.peso, live=d.conectado;
   renderTemperatura(d.temperaturas);
   renderAjustes(d);
+  renderDosis(d);
   renderPruebaAgitacion(d);
   put("source", d.modo === "mega"?"MEGA REAL":"SIMULACIÓN");
   put("connection", live ? (d.modo === "mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
@@ -396,6 +511,11 @@ function render(d){
     else if (["velocidad", "cero"].includes(action)) enabled = idle;
     else if (action === "guardar_tramo")
       enabled = !bloqueoGuardarTramo(d);
+    else if (action === "guardar_perfil")
+      enabled = !bloqueoPerfil(d);
+    else if (action === "probar_dosis")
+      enabled = armed && !!d.perfiles_dosis?.[num("channel")]?.modo_dosis &&
+        !!ir[3-num("channel")] && s.hx && s.vaso && e.tara;
     else if (["guardar_carro", "guardar_motor", "aplicar_perfil"].includes(action))
       enabled = idle && !e.armado && !w.tarando && !!cfg &&
         (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
@@ -403,7 +523,8 @@ function render(d){
     else if (action === "bomba") enabled = armed && s.hx && s.vaso && ir[4] && e.tara;
     b.disabled = running || !live || d.guardado?.estado === "pendiente" || d.prueba_agitacion?.estado === "enviada" || !enabled;
   }
-  $("simulation").hidden = d.modo !== "virtual";
+  selectTab(activeTab);
+  pintarFeedback(d);
   for(const id of Object.keys(sensorNames)){
     const v=id.startsWith("ir")?ir?.[Number(id[2]) - 1]:d.simulacion?.[id];
     const b=$("sim_" + id);
@@ -443,11 +564,48 @@ async function poll(){
     if(token === session)timer = setTimeout(poll, 400);
   }
 }
+// Retroalimentación visual de la orden: solicitud, telemetría y confirmación.
+function pintarFeedback(d=last){
+  const f = feedbackAction;
+  let estado = f?.estado;
+  if (f && d && estado !== "error" && estado !== "ok" && estado !== "pending"){
+    if (!d.conectado && estado === "active"){
+      estado = "error";
+    }else if (saveActions.includes(f.action) && d.guardado?.accion === f.action && d.guardado.id !== f.prevSave){
+      estado = ({pendiente:"sent", ok:"ok", error:"error"})[d.guardado.estado] || estado;
+    }else if (agActions.includes(f.action) && d.prueba_agitacion?.accion === f.action && d.prueba_agitacion.id !== f.prevAg){
+      estado = ({enviada:"sent", aceptada:"active", finalizada:"ok", error:"error", detenida:"sent"})[d.prueba_agitacion.estado] || estado;
+    }else if (d.conectado && d.act && d.estado){
+      const e=d.estado, a=d.act;
+      const activo = f.action === "armar" ? e.armado && d.autorizado :
+        ["inicio","avance","retorno"].includes(f.action) ? e.etapa === 7 && a.carro_pwm :
+        f.action === "bomba" ? a.bomba :
+        f.action === "tornillo" ? a.eje_activo && a.eje_canal === f.canal :
+        f.action === "probar_dosis" ? e.etapa === 9 && e.dosis : false;
+      if (activo) estado = "active";
+      else if (estado === "active")
+        estado = e.etapa === 10 ? "error" : "sent";
+    }
+    if (estado !== f.estado){ f.estado=estado; f.t=Date.now(); }
+  }
+  // Pendiente y activo se mantienen; los avisos breves se limpian sin inventar éxito.
+  if (f && !["active","pending"].includes(estado) && Date.now()-f.t > 3500)
+    feedbackAction = null;
+  for(const b of document.querySelectorAll("[data-action]")){
+    if (feedbackAction && b.dataset.action === feedbackAction.action)
+      b.dataset.feedback = feedbackAction.estado;
+    else delete b.dataset.feedback;
+  }
+}
+
 // Enviar una acción validada y actualizar el estado de la interfaz.
 async function execute(action, data={}){
   const session=token;
   if(!session || (running && action !== "stop"))return;
   running++;
+  feedbackAction = {action, canal:data.canal, estado:"pending", t:Date.now(),
+    prevSave:last?.guardado?.id, prevAg:last?.prueba_agitacion?.id};
+  pintarFeedback(null);
   if (agActions.includes(action)){
     agError = "";
     put("agFeedback", "Enviando prueba al dispositivo…");
@@ -456,15 +614,28 @@ async function execute(action, data={}){
   try{
     await request("accion", {accion:action, ...data});
     if(token === session){
-      const guardar = ["calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil"].includes(action);
+      const guardar = saveActions.includes(action);
+      if (feedbackAction?.action === action){
+        feedbackAction.estado = "sent";
+        feedbackAction.t = Date.now();
+        pintarFeedback(null);
+      }
       put("notice", guardar ?
         "Solicitud de guardado enviada. Comprueba los valores reportados y la confirmación en Eventos." :
         "Comando " + (action === "stop"?"STOP solicitado":"enviado") + ". Consulta los eventos y las salidas reportadas.");
     }
   }catch(e){
     if(token === session){
+      if (feedbackAction?.action === action){
+        feedbackAction.estado = "error";
+        feedbackAction.t = Date.now();
+        pintarFeedback(null);
+      }
       if (agActions.includes(action)) errorAgitacion(e.message);
-      else put("notice", e.message);
+      else {
+        put("notice", e.message);
+        if(action === "guardar_perfil" || action === "probar_dosis") put("doseFeedback", e.message, "off");
+      }
     }
   }
   finally{
@@ -505,6 +676,8 @@ function confirmAction(action, data, opener){
   calibrar:["Confirmar calibración", "Confirma que el factor se obtuvo mediante calibración física. Se guardará y se invalidará la tara anterior."],
   guardar_carro:["Guardar transporte", "Confirma la polaridad del motor. No iniciará un movimiento. Comprueba la dirección física con las protecciones instaladas antes de preparar pedidos."],
   guardar_tramo:["Guardar tiempo entre sensores", "El nuevo límite será de " + data.tiempo_tramo_s + " s por tramo. Se aplica al próximo viaje; verifica el tiempo real de recorrido y las protecciones."],
+  guardar_perfil:["Guardar perfil automático", "Confirma que el objetivo, corte, tolerancia y límites proceden de pruebas calibradas. Se guardarán para el sabor seleccionado; un perfil nuevo usará los giros/patrón de ensayo guardados. No inicia motores."],
+  probar_dosis:["Probar dosis guardada", "Confirma la estación, el vaso y las protecciones. El Mega ejecutará el perfil guardado, no los valores sin guardar. Usa PARAR TODO para cancelar."],
   guardar_motor:["Guardar conjunto", "Guarda los ajustes de ensayo de este sabor sin energizar motores. El perfil automático no cambia."],
   aplicar_perfil:["Actualizar perfil automático", "Se copiarán los ajustes ya guardados de giro y agitación al perfil calibrado del sabor. Verifica la dosificación física antes de realizar pedidos."]
   };
@@ -622,6 +795,7 @@ function applyNumber(){
   input.value = value;
   if(input.id === "travelTime")tramoCargado = true;
   if(motorFields.includes(input.id))actualizarPatron();
+  if(doseFields.includes(input.id))actualizarDosis();
   hideTouch();
 }
 $("numberCancel").addEventListener("click", ()=>hideTouch());
@@ -680,7 +854,18 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
       // No enviar campos del tornillo o del retardo de la prueba conjunta.
       for (const k of ["dir_tornillo", "pasos", "spr", "pps", "retardo_ms"]) delete d[k];
     }
-  }else if(action === "aplicar_perfil"){
+  }else if(action === "guardar_perfil"){
+    for(const id of doseFields){
+      if(id === "doseMode" || $(id).disabled)continue;
+      const error=numberError($(id), $(id).value);
+      if(error){ put("doseFeedback", error, "off"); return; }
+    }
+    d = doseDatos();
+    if(!doseSpr() || loadedDoseSpr !== doseSpr() || d.limite_pasos < 1 || d.limite_pasos+d.cola_pasos > 1000000 ||
+       d.corte_g > d.objetivo_g || d.tolerancia_g > d.objetivo_g){
+      put("doseFeedback", "Comprueba el objetivo, corte, tolerancia y límites de pulsos.", "off"); return;
+    }
+  }else if(["aplicar_perfil","probar_dosis"].includes(action)){
     d.canal = num("channel");
   }else if(action === "velocidad"){
     d.pwm = num("speed");
@@ -692,7 +877,7 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
     d = {canal:num("channel"), sentido:num("direction"), spr:num("spr"),
          pasos:Math.round(num("revs") * num("spr")), pps:num("pps")};
   }
-  if (["armar", "tara", "calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil"].includes(action)){
+  if (["armar", "tara", "probar_dosis", ...saveActions].includes(action)){
     if(action !== "armar")d.confirmar = true;
     confirmAction(action, d, b);
     return;

@@ -179,6 +179,40 @@ void ajustesEstado() {
   }
 }
 
+// Perfil automático completo, separado del ajuste de ensayos manuales.
+void estadoPerfil(byte c) {
+  const Perfil & p = m.dosis.perfiles[c];
+  const PatronAgitacion ag = p.patron();
+  Serial.print(F("DOSECFG:"));
+  Serial.print(c); Serial.print(',');
+  Serial.print((byte)p.modo); Serial.print(',');
+  Serial.print(p.objetivo, 6); Serial.print(',');
+  Serial.print(p.corte, 6); Serial.print(',');
+  Serial.print(p.tolerancia, 6); Serial.print(',');
+  Serial.print(p.limite); Serial.print(',');
+  Serial.print(p.cola); Serial.print(',');
+  Serial.print(p.velocidad); Serial.print(',');
+  Serial.print(p.previos); Serial.print(',');
+  Serial.print(p.direccion); Serial.print(',');
+  Serial.print(p.pwm); Serial.print(',');
+  Serial.print(ag.modo); Serial.print(',');
+  Serial.print(ag.direccion); Serial.print(',');
+  Serial.print(ag.on); Serial.print(',');
+  Serial.print(ag.pausa); Serial.print(',');
+  Serial.println(ag.intervalo);
+}
+
+// Copiar solamente orientación y patrón; no modificar la masa ni los límites.
+void copiarMotorPerfil(Perfil & p, const AjusteMotor & a) {
+  p.direccion = a.dirTornillo;
+  p.pwm = a.pwm;
+  p.on = a.patron.on;
+  p.pausa = a.patron.pausa;
+  p.modoAg = a.patron.modo;
+  p.dirAg = a.patron.direccion;
+  p.intervaloAg = a.patron.intervalo;
+}
+
 // Guardar solo en reposo y desarmado. No se ordena ningún movimiento.
 void configurarMotor(char ** a, byte n) {
   if (!m.libre() || m.armado || n < 1) {
@@ -214,23 +248,47 @@ void configurarMotor(char ** a, byte n) {
       ajustesEstado();
       return;
     }
+  } else if (iguales(a[0], "DOSE") && n == 10) {
+    // CFG DOSE estación modo objetivo corte tolerancia límite cola pps previos
+    byte c;
+    long modo, limite, cola, pps, previos;
+    float objetivo, corte, tolerancia;
+    if (canal(a[1], c) && entero(a[2], modo, 1, 2) &&
+        decimal(a[3], objetivo, 0.1f, 500) && decimal(a[4], corte, 0.01f, 500) &&
+        decimal(a[5], tolerancia, 0.01f, 500) &&
+        entero(a[6], limite, 1, 1000000) && entero(a[7], cola, 0, 1000000) &&
+        entero(a[8], pps, 1, 1000) && entero(a[9], previos, 0, 10) &&
+        (modo == GIW || cola == 0)) {
+      Perfil p = m.dosis.perfiles[c];
+      // Perfil nuevo: partir del patrón/giros de ensayo ya guardados.
+      // Perfil existente: conservar su orientación/PWM/patrón calibrados.
+      if (!m.dosis.calibrada(c)) copiarMotorPerfil(p, ajustesMotor[c]);
+      p.modo = (ModoDosis) modo;
+      p.objetivo = objetivo;
+      p.corte = corte;
+      p.tolerancia = tolerancia;
+      p.limite = limite;
+      p.cola = cola;
+      p.velocidad = pps;
+      p.previos = previos;
+      if (m.dosis.valida(p) && Memoria::guardar(Memoria::PERFIL_X + c, p)) {
+        m.dosis.configurar(c, p);
+        Serial.print(F("CFG DOSE OK "));
+        Serial.println(4 - c);
+        estadoPerfil(c);
+        return;
+      }
+    }
   } else if (iguales(a[0], "APPLY") && n == 2) {
     byte c;
     if (canal(a[1], c) && m.dosis.calibrada(c)) {
       Perfil p = m.dosis.perfiles[c];
-      const AjusteMotor & aMotor = ajustesMotor[c];
-      // Solo orientación y agitación; la masa y los límites calibrados no cambian.
-      p.direccion = aMotor.dirTornillo;
-      p.pwm = aMotor.pwm;
-      p.on = aMotor.patron.on;
-      p.pausa = aMotor.patron.pausa;
-      p.modoAg = aMotor.patron.modo;
-      p.dirAg = aMotor.patron.direccion;
-      p.intervaloAg = aMotor.patron.intervalo;
+      copiarMotorPerfil(p, ajustesMotor[c]);
       if (m.dosis.valida(p) && Memoria::guardar(Memoria::PERFIL_X + c, p)) {
         m.dosis.configurar(c, p);
         Serial.print(F("CFG APPLY OK "));
         Serial.println(4 - c);
+        estadoPerfil(c);
         return;
       }
     }
@@ -310,7 +368,10 @@ void estado() {
     Serial.println(m.dosis.perfiles[c].objetivo, 2);
   }
   estadoTramo();
-  if (m.libre()) ajustesEstado();
+  if (m.libre()) {
+    ajustesEstado();
+    for (byte c = 0; c < 3; ++c) estadoPerfil(c);
+  }
 }
 
 // Decodifica y valida los campos de perfil GIW o TURNS antes de guardarlos.

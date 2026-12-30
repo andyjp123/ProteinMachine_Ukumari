@@ -71,6 +71,7 @@ class AdminTouchTest(unittest.TestCase):
         expect(self.page.locator("#dashboard")).to_be_visible()
         expect(self.page.locator("#connection")).to_contain_text("Arduino virtual")
         self.page.locator("#sim_vaso").tap()
+        self.page.locator('[data-tab="pesaje"]').tap()
         expect(self.page.locator('[data-action="calibrar"]')).to_be_enabled()
 
     def edit(self, field, keys):
@@ -112,6 +113,7 @@ class AdminTouchTest(unittest.TestCase):
         self.page.locator('[data-action="calibrar"]').tap()
         self.page.locator("#confirmCancel").tap()
         expect(self.page.locator("#confirmPanel")).to_be_hidden()
+        self.page.locator('[data-tab="transporte"]').tap()
         self.page.locator("#speed").tap()
         expect(self.page.locator('[data-number-key="sign"]')).to_be_disabled()
         expect(self.page.locator('[data-number-key="decimal"]')).to_be_disabled()
@@ -125,6 +127,24 @@ class AdminTouchTest(unittest.TestCase):
         expect(self.page.locator("#speed")).to_have_value("205")
         self.assertEqual(self.device.pwm, 135)
         self.assertFalse(any(a in ("calibrar", "velocidad") for a, _ in self.device.actions))
+        self.assertFalse(self.errors)
+
+    def test_pestanas_perfil_dosis_y_recuperacion(self):
+        self.page.locator('[data-tab="dosificacion"]').tap()
+        expect(self.page.locator("#doseCut")).to_be_visible()
+        expect(self.page.locator("#speed")).to_be_hidden()
+        self.edit("doseCut", ["clear", "2", "2"])
+        self.edit("doseLimit", ["clear", "3"])
+        self.edit("doseTail", ["clear", "1"])
+        self.page.locator('[data-action="guardar_perfil"]').tap()
+        expect(self.page.locator("#confirmPanel")).to_be_visible()
+        self.page.locator("#confirmAccept").tap()
+        expect(self.page.locator("#profileSaved")).to_contain_text("corte 22 g")
+        self.assertEqual(self.device.perfiles_dosis[0]["corte_g"], 22)
+        self.page.locator("#channel").select_option("1")
+        expect(self.page.locator("#profileSaved")).to_contain_text("SIN CALIBRAR")
+        self.page.locator("#channel").select_option("0")
+        expect(self.page.locator("#doseCut")).to_have_value("22")
         self.assertFalse(self.errors)
 
     def test_stop_visible_y_caducidad_real(self):

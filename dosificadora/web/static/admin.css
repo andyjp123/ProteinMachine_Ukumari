@@ -36,11 +36,11 @@ button {
   font-weight: 650
 }
 
-button: hover:not(:disabled) {
+button:hover:not(:disabled) {
   background: #34594b
 }
 
-button: disabled {
+button:disabled {
   opacity: .38;
   cursor: not-allowed
 }
@@ -67,7 +67,7 @@ button.danger:hover {
   background: #bf4247
 }
 
-button: focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px
 }
@@ -896,4 +896,113 @@ button {
 .ag-diagnostic small {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* Pestañas por subsistema: no recrean formularios ni interrumpen la comunicación. */
+.system-toolbar {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.system-toolbar .arm {
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+}
+.system-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.system-tabs button {
+  min-width: 0;
+  padding: 11px 6px;
+  font-size: 13px;
+  white-space: normal;
+}
+.system-tabs button[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: #e9d6b4;
+  color: #172621;
+}
+.systems-layout {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.systems-layout > .sensors, .systems-layout > .system-controls,
+.systems-layout > .log, .systems-layout > #simulation {
+  grid-column: 1 / -1;
+}
+.systems-layout .section-first {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.profile-settings {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  border: 1px solid #4d675e;
+  background: #102122;
+  border-radius: 12px;
+  padding: 15px;
+}
+.profile-settings h4 {
+  margin: 0;
+  color: var(--gold);
+  font-size: 16px;
+}
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.profile-status {
+  font-size: 13px;
+  color: var(--green);
+}
+button:hover:not(:disabled) { filter: brightness(1.13); }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button:active:not(:disabled):not(.danger) {
+  background: #edc37a;
+  color: #16201d;
+  border-color: #ffe1a7;
+  transform: translateY(1px);
+}
+button[data-feedback="pending"], button[data-feedback="sent"] {
+  background: #a96c28;
+  border-color: #efbd71;
+  color: #fff;
+  opacity: 1;
+}
+button[data-feedback="active"], button[data-feedback="ok"] {
+  background: #246c48;
+  border-color: #80d8aa;
+  color: #fff;
+  opacity: 1;
+}
+button[data-feedback="error"] {
+  background: #923c40;
+  border-color: #f6a4a4;
+  color: #fff;
+  opacity: 1;
+}
+button.danger:active:not(:disabled) { background: #d84c52; }
+#armed { font-size: 11px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 750px) {
+  .system-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .system-toolbar .arm, .systems-layout { grid-template-columns: 1fr; }
+  .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+  #armed { white-space: normal; }
+}
+@media (max-width: 420px) {
+  .profile-grid { grid-template-columns: 1fr; }
+}
+@media (min-width: 751px) {
+  .system-toolbar {
+    position: sticky;
+    top: 73px;
+    z-index: 9;
+    background: var(--bg);
+    padding: 7px 0 9px;
+  }
 }

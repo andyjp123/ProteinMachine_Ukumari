@@ -14,7 +14,7 @@ from ..pagos import StripeCheckout, clave_stripe
 from ..temperatura import MonitorTemperatura
 from .admin import MegaAdmin, SesionAdmin, VirtualAdmin
 from .ciclo import AccionInvalida, CicloWeb
-from .configuracion import ruta_virtual
+from .configuracion import ruta_virtual, ruta_mega
 
 STATIC = Path(__file__).with_name("static")
 
@@ -72,7 +72,7 @@ class ServidorWeb(ThreadingHTTPServer):
         if self.mega_unificado:
             from .ciclo_mega import CicloMega
 
-            mega_disp = dispositivo or MegaAdmin(puerto_mega)
+            mega_disp = dispositivo or MegaAdmin(puerto_mega, config_path=ruta_mega())
             try:
                 checkout = StripeCheckout(arduino_virtual=False)
                 stripe_modo = "real" if clave_stripe().startswith(("sk_live_", "rk_live_")) else "prueba"
@@ -100,7 +100,7 @@ class ServidorWeb(ThreadingHTTPServer):
             if self.mega_unificado:
                 disp = mega_disp
             else:
-                disp = dispositivo or (MegaAdmin(puerto_mega) if self.real else VirtualAdmin(config_path=ruta_virtual()))
+                disp = dispositivo or (MegaAdmin(puerto_mega, config_path=ruta_mega()) if self.real else VirtualAdmin(config_path=ruta_virtual()))
             self.admin = SesionAdmin(disp, pin)
         except Exception:
             super().server_close()

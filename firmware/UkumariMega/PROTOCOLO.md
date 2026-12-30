@@ -129,11 +129,12 @@ CFG CAR <pwm> <invertir>
 CFG TRAVEL <segundos>
 CFG MOTOR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 CFG APPLY <estacion>
+CFG DOSE <estacion> <modo> <objetivo_g> <corte_g> <tolerancia_g> <limite_pasos> <cola_pasos> <pps> <ciclos_previos>
 DOSIF TESTPAT <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 DOSIF TESTPAIR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <intervalo_ms> <pausa_ms> <ciclos> <retardo_ms> <pasos> <spr> <pps>
 ```
 
-- `CFG CAR`, `CFG TRAVEL`, `CFG MOTOR`, `CFG APPLY`: exclusivamente en reposo desarmado.
+- `CFG CAR`, `CFG TRAVEL`, `CFG MOTOR`, `CFG APPLY`, `CFG DOSE`: exclusivamente en reposo desarmado.
   `invertir=1` usa IN2 HIGH hacia estación 1; `invertir=0`, IN1 HIGH.
   El destino lógico y su IR no cambian. Verificar la correspondencia física
   antes de autorizar movimiento.
@@ -156,6 +157,16 @@ DOSIF TESTPAIR <estacion> <dir_tornillo> <dir_agitador> <pwm> <modo> <on_ms> <in
   30 s nominales. Ambos requieren ARM, watchdog y exclusividad. No guardan ajustes.
 - CFG APPLY exige un perfil existente y revalida los límites del ciclo. No
   habilita un perfil sin calibrar; nunca inicia una receta.
+- CFG DOSE guarda únicamente el perfil seleccionado (modo 1 GIW o 2 TURNS),
+  revalidando límites; para TURNS corte=objetivo y cola=0. Los ajustes de
+  giro y patrón del perfil previo se conservan; uno sin calibrar hereda
+  los ajustes manuales guardados del canal. Confirma `CFG DOSE OK <estacion>`
+  tras verificar persistencia. No cambia el formato EEPROM de los perfiles.
+- STATUS en reposo reporta tres líneas
+  `DOSECFG:canal,modo,objetivo,corte,tolerancia,limite,cola,pps,previos,dir_tornillo,pwm,modoAg,dirAg,on,pausa,intervalo`.
+  Modo 0 representa SIN_CALIBRAR; unidades de masa en gramos, pasos en pulsos
+  y tiempos del agitador en milisegundos. La web necesita esta telemetría
+  para habilitar el editor de perfiles; PROFILE conserva su sintaxis histórica.
 - El registro EEPROM utiliza dos copias con secuencia y CRC; se valida la
   escritura antes de responder OK. Si ambas copias de transporte están dañadas,
   se bloquea ARM hasta que el operador guarde una configuración revisada.

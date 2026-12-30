@@ -13,7 +13,8 @@ function element(id) {
     const el = {
             id, value: "", hidden: false, disabled: false, inert: false,
             textContent: "", selectionStart: 0, selectionEnd: 0,
-            dataset: {}, listeners: {}, step: "", min: "", max: "",
+            dataset: {}, listeners: {}, attrs: {}, step: "", min: "", max: "",
+            setAttribute(name,value){this.attrs[name]=value;},
             addEventListener(type, f) {
       this.listeners[type] = f;
     },
@@ -38,7 +39,7 @@ function element(id) {
   }
   return elements.get(id);
 }
-const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_tramo", "guardar_motor", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
+const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "probar_dosis", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
   const el=element(action);
   el.dataset.action = action;
   return el;
@@ -51,10 +52,22 @@ speed.max = "255";
 speed.value = "135";
 const travel=element("travelTime");
 travel.min = "1"; travel.max = "60"; travel.step = "1"; travel.value = "15";
+const tabs=["general","transporte","dosificacion","pesaje","agua","temperatura"].map(id=>{
+  const e=element("tab_"+id); e.dataset.tab=id; return e;
+});
+const panels=tabs.map(t=>{
+  const e=element("panel_"+t.dataset.tab);e.dataset.systems=t.dataset.tab;return e;
+});
+const simulation=element("simulation");simulation.dataset.systems="general transporte dosificacion";
+panels.push(simulation);
+const doseInputs=["doseTarget","doseCut","doseTolerance","doseLimit","doseTail","doseSpeed","dosePrime"].map(id=>{
+  const e=element(id);e.step="any";return e;
+});
 const document={
     getElementById:element,
     createElement:()=>element("dynamic" + elements.size),
-    querySelectorAll:selector=>selector === "[data-action]"?buttons:[factor, speed, travel],
+    querySelectorAll:selector=>selector === "[data-action]"?buttons:selector === "[data-tab]"?tabs:
+      selector === "[data-systems]"?panels:[factor, speed, travel,...doseInputs],
     addEventListener(){}
 };
 const sandbox = vm.createContext({
@@ -76,6 +89,11 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 (async()=>{
   run('token="test-session";last={conectado:true};render=d=>{last=d;};');
+  element("tab_dosificacion").listeners.click();
+  assert.equal(element("panel_dosificacion").hidden,false);
+  assert.equal(element("panel_transporte").hidden,true);
+  assert.equal(element("tab_dosificacion").attrs["aria-pressed"],"true");
+  assert.equal(requests.length,0);
   element("factor").value = "224";
   // Abrir la confirmación sin ninguna petición de acción.
   element("calibrar").listeners.click();
@@ -214,6 +232,38 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await tick();
   assert.deepEqual(requests.at(-1).data,
     {accion:"guardar_motor", canal:0, ...baseMotor, pwm:125, confirmar:true});
+  // Recuperar los perfiles confirmados; independiente del borrador de cada sabor.
+  const perfil={modo_dosis:1, objetivo_g:25, corte_g:22, tolerancia_g:1, limite_pasos:600,
+    cola_pasos:100, velocidad_pps:200, previos:0, dir_tornillo:1, pwm:125, modo:0,
+    dir_agitador:1, on_ms:3000, pausa_ms:500, intervalo_ms:3500};
+  const d={modo:"mega", conectado:true, configuracion:config,
+    perfiles_dosis:[perfil,{...perfil,corte_g:19},{...perfil,modo_dosis:0,limite_pasos:0}],
+    estado:{etapa:0,armado:0,banco:0,dosis:0},peso:{tarando:0}};
+  run('renderDosis(' + JSON.stringify(d) + ')');
+  assert.equal(element("doseCut").value,"22");
+  assert.equal(element("doseLimit").value,"3");
+  assert.equal(element("doseTail").value,"0.5");
+  element("doseCut").value="21";
+  element("channel").value="1";
+  element("channel").listeners.change();
+  assert.equal(element("doseCut").value,"19");
+  element("channel").value="0";
+  element("channel").listeners.change();
+  assert.equal(element("doseCut").value,"21");
+  element("reloadDose").listeners.click();
+  assert.equal(element("doseCut").value,"22");
+  element("doseCut").value="21.5";
+  element("guardar_perfil").listeners.click();
+  assert.equal(element("confirmPanel").hidden,false);
+  element("confirmAccept").listeners.click();
+  assert.equal(element("guardar_perfil").dataset.feedback,"pending");
+  await tick();
+  assert.deepEqual(requests.at(-1).data,{accion:"guardar_perfil",canal:0,modo_dosis:1,
+    objetivo_g:25,corte_g:21.5,tolerancia_g:1,limite_pasos:600,cola_pasos:100,
+    velocidad_pps:200,previos:0,confirmar:true});
+  assert.equal(element("guardar_perfil").dataset.feedback,"sent");
+  run('pintarFeedback({conectado:true,guardado:{accion:"guardar_perfil",id:42,estado:"ok"}})');
+  assert.equal(element("guardar_perfil").dataset.feedback,"ok");
   // El giro directo y el patrón aislado no envían el borrador del tornillo.
   element("revs").value = "99999";
   element("agitador").listeners.click();

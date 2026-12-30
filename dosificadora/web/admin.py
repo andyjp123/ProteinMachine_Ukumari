@@ -11,6 +11,8 @@ from .configuracion import (
     CAMPOS, cargar_virtual, entero, guardar_virtual, motor_default,
     sentido_agitador, validar_motor, validar_patron,
     TIEMPO_TRAMO_DEFAULT, TIEMPO_TRAMO_MIN, TIEMPO_TRAMO_MAX,
+    PERFIL_CAMPOS, DOSIS_CAMPOS, perfil_default, validar_dosis, validar_perfil,
+    editar_perfil, copiar_motor_perfil, guardar_json,
 )
 
 VERSION = "UKUMARI_MEGA_V2_AGUA"
@@ -19,7 +21,7 @@ ACT = ("verificado", "bomba", "carro_pwm", "carro_dir", "ag_canal", "ag_pwm",
 
 
 # Acciones de persistencia/configuración: requieren reposo y STOP explícito.
-CONFIGURAR = ("guardar_carro", "guardar_tramo", "guardar_motor", "aplicar_perfil")
+CONFIGURAR = ("guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "aplicar_perfil")
 PATRONES = ("patron", "conjunto")
 ENSAYOS_AGITADOR = ("agitador", *PATRONES)
 
@@ -64,6 +66,19 @@ def comandos(accion, d):
                    "conjunto": "DOSIF TESTPAIR"}[accion]
         valores = " ".join(str(motor[k]) for k in CAMPOS)
         return [f"{prefijo} {4-c} {valores}"]
+    if accion == "guardar_perfil":
+        c = entero(d, "canal", 0, 2)
+        p = validar_dosis(d)
+        if d.get("confirmar") is not True:
+            raise AccionInvalida("Confirma que los límites proceden de tu calibración física.")
+        valores = " ".join(f"{p[k]:.6f}" if type(p[k]) is float else str(p[k])
+                           for k in DOSIS_CAMPOS)
+        return [f"CFG DOSE {4-c} {valores}"]
+    if accion == "probar_dosis":
+        c = entero(d, "canal", 0, 2)
+        if d.get("confirmar") is not True:
+            raise AccionInvalida("Confirma el ensayo del perfil guardado.")
+        return [f"DOSIF DOSE {4-c}"]
     if accion == "aplicar_perfil":
         c = entero(d, "canal", 0, 2)
         if d.get("confirmar") is not True:
@@ -95,7 +110,8 @@ class Telemetria:
         self.reloj = reloj
         self.datos = {"ir": None, "seguridad": None, "masa": None, "estado": None, "act": None, "peso": None}
         self.datos.update(config=None, tramo=None, **{f"motor{i}": None for i in range(3)},
-                          **{f"perfil{i}": None for i in range(3)})
+                          **{f"perfil{i}": None for i in range(3)},
+                          **{f"dosis{i}": None for i in range(3)})
         self.tiempos = {}
         self.eventos = deque(maxlen=30)
         self.ready = False
@@ -133,6 +149,13 @@ class Telemetria:
                 v = [int(x) for x in linea.split(":")[1].split(",")]
                 if len(v) == 1 + len(CAMPOS) and v[0] in range(3):
                     self.guardar(f"motor{v[0]}", validar_motor(dict(zip(CAMPOS, v[1:]))))
+            elif linea.startswith("DOSECFG:"):
+                valores = linea.split(":", 1)[1].split(",")
+                c = int(valores[0])
+                if c in range(3) and len(valores) == 1 + len(PERFIL_CAMPOS):
+                    p = {k: float(v) if k.endswith("_g") else int(v)
+                         for k, v in zip(PERFIL_CAMPOS, valores[1:])}
+                    self.guardar(f"dosis{c}", validar_perfil(p))
             elif linea.startswith("PROFILE "):
                 partes = linea.split()
                 if len(partes) == 4:
@@ -176,6 +199,7 @@ class Telemetria:
         config = d.pop("config")
         motores = [d.pop(f"motor{i}") for i in range(3)]
         perfiles = [d.pop(f"perfil{i}") for i in range(3)]
+        d["perfiles_dosis"] = [d.pop(f"dosis{i}") for i in range(3)]
         d["configuracion"] = (dict(config, motores=motores, perfiles=perfiles)
                               if config and all(m is not None for m in motores) else None)
         d["eventos"] = list(self.eventos)
@@ -184,7 +208,7 @@ class Telemetria:
 
 # Adaptador del puerto serie real y árbitro de las pruebas de mantenimiento.
 class MegaAdmin:
-    def __init__(self, puerto, reloj=monotonic, serial_factory=None):
+    def __init__(self, puerto, reloj=monotonic, serial_factory=None, config_path=None):
         if serial_factory is None:
             from serial import Serial
             serial_factory = Serial
@@ -202,6 +226,41 @@ class MegaAdmin:
         self._espera_guardado = None
         self.prueba_agitacion = None
         self._espera_ensayo_ag = None
+        self.config_path = config_path
+        self._snapshot = None
+        self._snapshot_error = False
+        self._snapshot_proximo = 0
+        self.orden_seq = 0
+
+    def _guardar_snapshot(self):
+        # EEPROM es la autoridad. Este JSON es una copia de lectura y nunca se
+        # carga automáticamente en el Mega. Escribir únicamente en reposo.
+        if (self.config_path is None or self.arm_pendiente or self.autorizado or
+                self._espera_guardado or self.reloj() < self._snapshot_proximo):
+            return
+        d = self.t.estado()
+        c, e, w, tramo = d["configuracion"], d["estado"], d["peso"], d["tramo"]
+        perfiles = d["perfiles_dosis"]
+        if not (d["conectado"] and c and e and w and tramo and tramo["valido"] and
+                all(p is not None for p in perfiles) and d["act"]["verificado"]):
+            return
+        if e["armado"] or e["etapa"] != 0 or e["dosis"] or e["banco"] or w["tarando"]:
+            return
+        datos = dict(origen="mega_confirmado", factor=c["factor"], pwm=c["pwm"],
+                     invertir=c["invertir"], tiempo_tramo_s=tramo["limite_s"],
+                     motores=c["motores"], perfiles_dosis=perfiles)
+        if datos == self._snapshot:
+            return
+        self._snapshot_proximo = self.reloj() + 2
+        try:
+            guardar_json(self.config_path, datos)
+        except AccionInvalida as exc:
+            if not self._snapshot_error:
+                self.t.evento("Copia JSON no guardada: " + str(exc))
+            self._snapshot_error = True
+        else:
+            self._snapshot = deepcopy(datos)
+            self._snapshot_error = False
 
     def _resultado_agitacion(self, estado, mensaje):
         if self.prueba_agitacion:
@@ -223,7 +282,7 @@ class MegaAdmin:
 
     def _fin_guardado(self, estado, mensaje):
         if self._espera_guardado:
-            self.guardado = {"estado": estado, "mensaje": mensaje}
+            self.guardado = dict(self.guardado or {}, estado=estado, mensaje=mensaje)
             self._espera_guardado = None
 
     def _confirmacion_guardado(self, linea):
@@ -299,6 +358,7 @@ class MegaAdmin:
             if sesion and vivo and self.t.estado()["act"]["verificado"] and self.autorizado and not self.reset and ahora - self.ping >= .5:
                 self.enviar("PING")
                 self.ping = ahora
+            self._guardar_snapshot()
         except (OSError, ValueError) as e:
             self._fin_guardado("error", "Error de conexión durante el guardado.")
             if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
@@ -310,7 +370,8 @@ class MegaAdmin:
     def estado(self):
         d = self.t.estado()
         if self.fallo:
-            d.update({k: None for k in self.t.datos}, conectado=False, configuracion=None)
+            d.update({k: None for k in self.t.datos}, conectado=False, configuracion=None,
+                     perfiles_dosis=[None, None, None])
         verificado = d["conectado"] and bool(d["act"]["verificado"])
         return dict(d, modo="mega", autorizado=self.autorizado,
                     pruebas_habilitadas=verificado, guardado=self.guardado,
@@ -334,6 +395,11 @@ class MegaAdmin:
                 if accion == "guardar_tramo":
                     if not d["tramo"]:
                         raise AccionInvalida("Actualiza el firmware Mega para ajustar el tiempo entre sensores.")
+                elif accion == "guardar_perfil":
+                    if not d["configuracion"] or d["perfiles_dosis"][datos["canal"]] is None:
+                        raise AccionInvalida("Actualiza el firmware Mega para leer y configurar el perfil de dosis.")
+                    editar_perfil(d["perfiles_dosis"][datos["canal"]], datos,
+                                  d["configuracion"]["motores"][datos["canal"]])
                 elif not d["configuracion"]:
                     raise AccionInvalida("Actualiza el firmware Mega para configurar motores y patrones.")
                 e, w = d["estado"], d["peso"]
@@ -354,22 +420,33 @@ class MegaAdmin:
                 raise AccionInvalida("Desarma, revisa la celda de carga y retira el vaso.")
             if accion == "tara" and not d["peso"]["calibrado"]:
                 raise AccionInvalida("Define primero el factor de calibración.")
+            if accion == "probar_dosis":
+                c = datos["canal"]
+                p = d["perfiles_dosis"][c]
+                e, w, s = d["estado"], d["peso"], d["seguridad"]
+                if not (p and p["modo_dosis"] and d["ir"][3-c] and s["vaso"] and s["hx"]
+                        and e["tara"] and e["etapa"] == 0 and not e["banco"]
+                        and not e["dosis"] and not w["tarando"]):
+                    raise AccionInvalida("Requiere perfil guardado, estación del sabor, vaso, tara y reposo.")
             if accion == "bomba" and not (d["ir"][4] and d["seguridad"]["vaso"] and d["seguridad"]["hx"] and d["estado"]["tara"]):
                 raise AccionInvalida("La bomba requiere estación 5, vaso y pesaje habilitado.")
         for cmd in ordenes:
             self.enviar(cmd)
+        self.orden_seq += 1
         if accion in (*CONFIGURAR, "calibrar"):
             esperado = {"calibrar": "DOSIF CAL ", "guardar_carro": "CFG CAR OK",
                         "guardar_tramo": "CFG TRAVEL OK"}.get(accion)
             if esperado is None:
-                prefix = "CFG MOTOR OK " if accion == "guardar_motor" else "CFG APPLY OK "
+                prefix = {"guardar_motor": "CFG MOTOR OK ", "guardar_perfil": "CFG DOSE OK ",
+                          "aplicar_perfil": "CFG APPLY OK "}[accion]
                 esperado = prefix + str(4 - datos["canal"])
             self._espera_guardado = (esperado, self.reloj() + 2.5)
-            self.guardado = {"estado": "pendiente", "mensaje": "Esperando confirmación del Mega…"}
+            self.guardado = {"estado": "pendiente", "accion": accion, "id": self.orden_seq,
+                             "mensaje": "Esperando confirmación del Mega…"}
         if accion == "armar":
             self.arm_pendiente = True
         if accion in ENSAYOS_AGITADOR:
-            self.prueba_agitacion = dict(estado="enviada", canal=datos["canal"], accion=accion,
+            self.prueba_agitacion = dict(estado="enviada", canal=datos["canal"], accion=accion, id=self.orden_seq,
                                          mensaje="Esperando confirmación DOSIF BUSY del Mega…")
             self._espera_ensayo_ag = self.reloj() + 2.5
         self.t.evento("Enviado: " + " / ".join(ordenes))
@@ -391,6 +468,7 @@ class VirtualAdmin:
         self.t.ready = True
         self.config_path = config_path
         self.guardado = None
+        self.orden_seq = 0
         self.ir = [0, 0, 0, 0, 1]
         self.seg = dict(vaso=1, hx=1)
         self.e = dict(etapa=0, armado=0, banco=0, dosis=0, tara=1)
@@ -401,6 +479,8 @@ class VirtualAdmin:
         self.invertir = 1
         self.tiempo_tramo_s = TIEMPO_TRAMO_DEFAULT
         self.motores = [motor_default() for _ in range(3)]
+        self.perfiles_dosis = [perfil_default() for _ in range(3)]
+        self.dosis_virtual = None
         self.patron_activo = None
         self.prueba_agitacion = None
         if config_path is not None:
@@ -409,6 +489,7 @@ class VirtualAdmin:
                 self.factor, self.pwm, self.invertir = cfg["factor"], cfg["pwm"], cfg["invertir"]
                 self.tiempo_tramo_s = cfg["tiempo_tramo_s"]
                 self.motores = cfg["motores"]
+                self.perfiles_dosis = cfg["perfiles_dosis"]
                 self.e["tara"] = 0  # nunca restaurar una tara al reiniciar
             except FileNotFoundError:
                 pass
@@ -425,7 +506,8 @@ class VirtualAdmin:
 
     def configuracion(self):
         return dict(factor=self.factor, pwm=self.pwm, invertir=self.invertir,
-                    tiempo_tramo_s=self.tiempo_tramo_s, motores=deepcopy(self.motores))
+                    tiempo_tramo_s=self.tiempo_tramo_s, motores=deepcopy(self.motores),
+                    perfiles_dosis=deepcopy(self.perfiles_dosis))
 
     def guardar(self, **cambios):
         nuevo = dict(self.configuracion(), **cambios)
@@ -434,6 +516,7 @@ class VirtualAdmin:
         self.factor, self.pwm, self.invertir = nuevo["factor"], nuevo["pwm"], nuevo["invertir"]
         self.tiempo_tramo_s = nuevo["tiempo_tramo_s"]
         self.motores = nuevo["motores"]
+        self.perfiles_dosis = nuevo["perfiles_dosis"]
         self.guardado = {"estado": "ok", "mensaje": (
             "Configuración virtual guardada en el equipo." if self.config_path is not None
             else "Configuración virtual aplicada en memoria.")}
@@ -447,6 +530,7 @@ class VirtualAdmin:
         self.destino = None
         self.tramo_auto = False
         self.patron_activo = None
+        self.dosis_virtual = None
         if self.prueba_agitacion and self.prueba_agitacion["estado"] == "aceptada":
             estado = ("finalizada" if not desarmar else "error" if mensaje.startswith("ERROR:") else "detenida")
             self.prueba_agitacion = dict(self.prueba_agitacion, estado=estado, mensaje=mensaje)
@@ -474,11 +558,49 @@ class VirtualAdmin:
             self.ultima_estacion = estacion
             self.tramo_inicio = ahora
 
+    def _tick_dosis_virtual(self, ahora):
+        # Planta ilustrativa: supone una ganancia lineal por pulso, no calibra
+        # ni predice la máquina física. Alimentación, corte, cola y asentamiento.
+        c, p, base, t0 = self.dosis_virtual
+        if not (self.ir[3-c] and self.seg["vaso"] and self.seg["hx"] and self.e["tara"]):
+            self.detener("ERROR: vaso, HX711 o estación ausente")
+            self.e["etapa"] = 10
+            return
+        elapsed = max(0, ahora - t0)
+        pre = p["previos"] * p["intervalo_ms"] / 1000
+        giw = p["modo_dosis"] == 1
+        total = p["limite_pasos"] + (p["cola_pasos"] if giw and p["corte_g"] < p["objetivo_g"] else 0)
+        # En la maqueta virtual se alcanza el corte en el límite de alimentación.
+        # Con cola cero y corte inferior al objetivo, la dosis no es válida.
+        corte_pasos = p["limite_pasos"]
+        pasos = min(total, int(max(0, elapsed-pre) * p["velocidad_pps"]))
+        if giw:
+            ganancia = (p["corte_g"] * min(pasos, corte_pasos) / corte_pasos +
+                        (p["objetivo_g"] - p["corte_g"]) * max(0, pasos-corte_pasos) /
+                        max(1, p["cola_pasos"]))
+        else:
+            ganancia = p["objetivo_g"] * pasos / total
+        self.masa = base + ganancia * self.factor / 224
+        ag = sentido_agitador(p, int(elapsed*1000)) if pasos < corte_pasos else 0
+        if pasos >= total:
+            ag = 0
+        self.a.update(ag_canal=c if ag else -1, ag_pwm=p["pwm"] if ag else 0, ag_dir=ag,
+                      eje_canal=c, eje_activo=int(pre <= elapsed and pasos < total),
+                      eje_dir=p["dir_tornillo"], pasos=pasos, objetivo=total,
+                      spr=self.motores[c]["spr"], pps=p["velocidad_pps"])
+        if elapsed >= pre + total/p["velocidad_pps"] + 2.5:
+            ok = abs(ganancia-p["objetivo_g"]) <= p["tolerancia_g"]
+            self.detener("Dosis virtual finalizada" if ok else "ERROR: MASA_FUERA_TOLERANCIA", not ok)
+            if not ok:
+                self.e["etapa"] = 10
+
     def tick(self, sesion):
         ahora = self.reloj()
-        if self.fin or self.destino is not None:
+        if self.fin or self.destino is not None or self.dosis_virtual is not None:
             if not sesion or sum(self.ir)>1:
                 self.detener("ERROR: protección de seguridad virtual")
+            elif self.dosis_virtual is not None:
+                self._tick_dosis_virtual(ahora)
             elif self.destino is not None:
                 self._tick_transporte(ahora)
             elif self.a["bomba"] and not (self.seg["vaso"] and self.seg["hx"] and self.ir[4]):
@@ -507,7 +629,8 @@ class VirtualAdmin:
     def estado(self):
         return dict(self.t.estado(), modo="virtual", simulacion=dict(self.seg),
                     autorizado=bool(self.e["armado"]), pruebas_habilitadas=True,
-                    configuracion=dict(self.configuracion(), perfiles=[0, 0, 0]), guardado=self.guardado,
+                    configuracion=dict(self.configuracion(), perfiles=[p["modo_dosis"] for p in self.perfiles_dosis]),
+                    perfiles_dosis=deepcopy(self.perfiles_dosis), guardado=self.guardado,
                     prueba_agitacion=self.prueba_agitacion)
 
     def accion(self, accion, d):
@@ -530,7 +653,7 @@ class VirtualAdmin:
         if accion == "stop":
             self.detener()
             return
-        if self.fin or self.destino is not None:
+        if self.fin or self.destino is not None or self.dosis_virtual is not None:
             raise AccionInvalida("Hay una prueba en curso.")
         if accion == "armar":
             if sum(self.ir)>1:
@@ -549,8 +672,16 @@ class VirtualAdmin:
                 motores = deepcopy(self.motores)
                 motores[d["canal"]] = validar_motor(d)
                 self.guardar(motores=motores)
-            else:
-                raise AccionInvalida("El modo virtual no tiene perfiles físicos calibrados.")
+            elif accion in ("guardar_perfil", "aplicar_perfil"):
+                c = d["canal"]
+                perfiles = deepcopy(self.perfiles_dosis)
+                if accion == "guardar_perfil":
+                    perfiles[c] = editar_perfil(perfiles[c], d, self.motores[c])
+                else:
+                    if not perfiles[c]["modo_dosis"]:
+                        raise AccionInvalida("Primero configura el perfil virtual.")
+                    perfiles[c] = validar_perfil(copiar_motor_perfil(perfiles[c], self.motores[c]))
+                self.guardar(perfiles_dosis=perfiles)
         elif accion == "calibrar":
             if self.e["armado"] or self.seg["vaso"] or not self.seg["hx"]:
                 raise AccionInvalida("Desarma, retira el vaso y habilita HX711.")
@@ -589,6 +720,13 @@ class VirtualAdmin:
                     self.e["etapa"] = 7
                 else:
                     self.destino = None
+            elif accion == "probar_dosis":
+                c = d["canal"]
+                p = self.perfiles_dosis[c]
+                if not (p["modo_dosis"] and self.ir[3-c] and self.seg["vaso"] and self.seg["hx"] and self.e["tara"]):
+                    raise AccionInvalida("Requiere perfil guardado, estación del sabor, vaso y tara.")
+                self.dosis_virtual = (c, p, self.masa, self.inicio)
+                self.e.update(etapa=9, dosis=1)
             elif accion in PATRONES:
                 motor = validar_patron(d) if accion == "patron" else validar_motor(d)
                 c = d["canal"]
@@ -610,8 +748,11 @@ class VirtualAdmin:
                               pasos=0, objetivo=d["pasos"], spr=d["spr"], pps=d["pps"])
                 self.e["banco"] = 1
                 self.fin = self.inicio + d["pasos"]/d["pps"]
+        self.orden_seq += 1
+        if accion in (*CONFIGURAR, "calibrar") and self.guardado:
+            self.guardado.update(accion=accion, id=self.orden_seq)
         if accion in ENSAYOS_AGITADOR:
-            self.prueba_agitacion = dict(estado="aceptada", canal=d["canal"], accion=accion,
+            self.prueba_agitacion = dict(estado="aceptada", canal=d["canal"], accion=accion, id=self.orden_seq,
                                          mensaje="Prueba aceptada por el simulador.")
         self.t.evento("Virtual: " + " / ".join(ordenes))
         self.tick(True)

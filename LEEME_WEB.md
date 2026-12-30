@@ -60,6 +60,15 @@ En el pie de la página cliente, pulsa **Administrador**. PIN de demostración: 
 - El nuevo firmware sigue bloqueado por defecto para diagnóstico. Al no instalar sensores de puerta, la activación física queda pendiente de la protección de acceso alternativa. D42/D48 ya no se configuran ni se leen. El paro físico independiente y las guardas fijas deben comprobarse antes de habilitar cualquier movimiento; su validación sigue pendiente. La mera confirmación de que se instalarán no habilita el banco.
 - Al salir, ocultar la pestaña o perder la sesión (3 s sin sondeo), se solicita STOP y se deja de enviar PING; el Mega mantiene su watchdog serial. Si se pierde la telemetría, los valores se muestran como no disponibles.
 
+### Navegación por sistemas
+
+Las pestañas **General**, **Transporte**, **Dosificación**, **Pesaje**, **Agua**
+y **Temperatura** agrupan lecturas y ajustes de cada subsistema. ARM y PARAR TODO
+permanecen visibles. Cambiar de pestaña no envía órdenes al Arduino.
+Los botones muestran respuesta inmediata al toque en dorado, solicitud pendiente
+en ámbar, confirmación verificada en verde y error en rojo; el botón de parada
+conserva su color rojo.
+
 ### Uso con pantalla táctil (Raspberry Pi)
 
 - **Acceso:** el teclado numérico incorporado permite introducir un PIN numérico, borrarlo con C o corregir el último carácter con ⌫. El campo sigue ocultando el código y admite también el teclado físico para PIN alfanuméricos. No cambia el PIN ni se guarda en el navegador.
@@ -108,7 +117,7 @@ retardo del tornillo. Las salidas y la aceptación o error del Mega aparecen
 junto a los botones; un PWM positivo indica salida comandada, no que el
 motor haya girado físicamente. No se debe cambiar cableado con potencia.
 
-En **Pruebas manuales → Transporte**, el campo **Tiempo máximo entre sensores (s)**
+En **Transporte**, el campo **Tiempo máximo entre sensores (s)**
 permite ajustar el plazo (1–60 s, inicialmente 15 s). Pulsa **PARAR TODO**,
 edita el campo, pulsa **Guardar tiempo** y confirma; comprueba el valor reportado.
 Se aplica a viajes manuales y automáticos. Solo una nueva estación detectada
@@ -118,12 +127,44 @@ El ajuste necesita cargar el firmware actualizado. En modo virtual, las
 estaciones se simulan sucesivamente; si cambias un IR durante un viaje, las
 detecciones pasan a ser manuales para probar la detención por tiempo.
 
+### Umbral de corte por dosificador
+
+En **Dosificación**, selecciona chocolate (X), vainilla (Y) o fresa (Z).
+En el perfil automático selecciona **Ganancia de peso** e introduce objetivo,
+umbral de corte del agitador, tolerancia, límite de alimentación, cola máxima,
+frecuencia del tornillo y ciclos previos. Los límites en vueltas se convierten
+a pulsos con los pasos/vuelta guardados para ese conjunto. Guarda el perfil
+con el sistema desarmado y en reposo. No cambia los otros dosificadores
+ni inicia actuadores. Los perfiles existentes conservan su patrón y orientación;
+para cambiarlos, guarda el conjunto y usa **Copiar giro y patrón al perfil automático**.
+
+Por ejemplo, con objetivo de 25 g y corte de 22 g, al detectar 22 g de
+ganancia de peso el agitador se apaga. El tornillo continúa hacia el objetivo
+dentro del límite de cola calibrado; los 3 g restantes son una estimación,
+no un resultado garantizado. El límite de pulsos, el tiempo y la tolerancia
+siguen vigentes. En modo por vueltas no hay corte por masa.
+No se asignan automáticamente límites de pulsos no calibrados.
+
+**Recuperar perfil guardado** reemplaza la edición con los valores reportados
+para el sabor elegido. **Probar dosis guardada** requiere ARM, vaso presente,
+carro en la estación correspondiente y las mismas protecciones de la máquina.
+En el simulador las ganancias de masa son ilustrativas; no predicen el flujo
+físico del polvo.
+
+### Recuperación de configuración
+
 El Mega conserva los ajustes y perfiles en EEPROM incluso tras desconexión.
 Se muestra la confirmación del hardware; enviar un comando no equivale a
 guardarlo. Si la conexión se pierde, revisa los valores reportados. Una
 reconfiguración no restaura ARM, tara ni una prueba previa. En el simulador se
 conservan preferencias separadas en `~/.config/ukumari/admin_virtual.json`
-(o XDG_CONFIG_HOME); nunca se transfieren al Mega. En ambos modos los signos
+(o XDG_CONFIG_HOME); se cargan al iniciar. Para hardware real, el administrador
+crea `~/.config/ukumari/admin_mega.json` con una copia de los valores completos
+reportados por el Mega en reposo y desarmado, incluidos los perfiles. No se
+envía ese archivo automáticamente al dispositivo: la EEPROM del Mega es la
+fuente de verdad, y sus valores se recuperan al obtener telemetría válida.
+Una pérdida de comunicación no se oculta mostrando la copia como lectura
+actual. Ninguno de los archivos restablece ARM ni contiene claves de pago. En ambos modos los signos
 representan niveles de pines, no medición física de giro.
 
 ## Temperatura desde la Raspberry Pi 4 (dos buses 1-Wire)

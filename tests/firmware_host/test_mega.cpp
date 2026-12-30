@@ -444,6 +444,51 @@ int main() {
   assert(Memoria::cargar(Memoria::CARRO, guardado));
   assert(guardado.pwm == 123 && !guardado.invertir);
 
+  // Editor de perfiles: conservar la agitación calibrada y los otros dos sabores.
+  Perfil anterior = m.dosis.perfiles[0];
+  Perfil otro = m.dosis.perfiles[1];
+  cmd("CFG DOSE 4 1 25 22 1 100 15 10 0");
+  assert(m.dosis.perfiles[0].corte == 22 && m.dosis.perfiles[0].objetivo == 25);
+  assert(m.dosis.perfiles[0].dirAg == anterior.dirAg && m.dosis.perfiles[0].pwm == anterior.pwm);
+  assert(m.dosis.perfiles[0].patron().intervalo == anterior.patron().intervalo);
+  assert(m.dosis.perfiles[1].objetivo == otro.objetivo && m.dosis.perfiles[1].modo == otro.modo);
+  cmd("CFG DOSE 4 1 25 26 1 100 15 10 0"); // corte inválido
+  assert(m.dosis.perfiles[0].corte == 22);
+  cmd("ARM");
+  cmd("CFG DOSE 4 1 25 21 1 100 15 10 0");
+  assert(m.dosis.perfiles[0].corte == 22); // prohibido guardar armado
+  cmd("STOP");
+  EEPROM.limite = 1;
+  cmd("CFG DOSE 4 1 25 19 1 100 15 10 0");
+  EEPROM.limite = -1;
+  assert(m.dosis.perfiles[0].corte == 22);
+  Perfil perfilGuardado;
+  assert(Memoria::cargar(Memoria::PERFIL_X, perfilGuardado) && perfilGuardado.corte == 22);
+  cmd("STATUS");
+  assert(Serial.log.find("DOSECFG:0,1,25.000000,22.000000") != std::string::npos);
+
+  // Usar el perfil guardado en una dosis manual con la planta de prueba.
+  prep();
+  station(4);
+  cmd("DOSIF DOSE 4");
+  assert(m.etapa == MANUAL_DOSIS);
+  bool vioCola = false;
+  uint32_t finManual = msNow + 20000;
+  while (m.etapa == MANUAL_DOSIS && msNow < finManual) {
+    if (msNow % 500 == 0) m.heartbeat();
+    if (m.dosis.fase == D_FEED || m.dosis.fase == D_TAIL || m.dosis.fase == D_SETTLE)
+      hxRaw = 11000 + 100L * std::min(m.dosis.eje.emitidos, uint32_t(25));
+    tick();
+    if (m.dosis.fase == D_TAIL) {
+      vioCola = true;
+      assert(m.dosis.ganancia >= 22 && pwmPins[Pines::AG_PWM] == 0);
+    }
+  }
+  assert(vioCola && m.etapa == IDLE);
+  expectOff();
+  cmd("STOP");
+  std::cout << "OK corte de agitador por perfil, restauracion EEPROM y dosis manual\n";
+
   cmd("CFG MOTOR 4 -1 -1 125 2 300 1000 200 2 100 400 200 200");
   assert(ajustesMotor[0].dirTornillo == -1 && ajustesMotor[0].patron.direccion == -1);
   assert(ajustesMotor[0].patron.modo == 2 && ajustesMotor[0].pwm == 125);
@@ -467,6 +512,7 @@ int main() {
   assert(m.carro.limiteTramoS == 15 && m.configTramoValida);
   assert(ajustesMotor[0].pwm == 125 && ajustesMotor[0].patron.modo == 2);
   assert(m.dosis.perfiles[0].direccion == -1 && m.dosis.perfiles[0].objetivo == 25);
+  assert(m.dosis.perfiles[0].corte == 22 && m.dosis.perfiles[0].cola == 15);
   std::cout << "OK EEPROM: factor, carro, ajuste independiente, perfil y recuperacion de escritura interrumpida\n";
 
   // Comprobar los tres patrones en pines con sentido inicial independiente.
