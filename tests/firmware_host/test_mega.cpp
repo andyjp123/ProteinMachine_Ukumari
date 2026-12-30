@@ -556,6 +556,73 @@ int main() {
   assert(EEPROM.escrituras == escrituras); // pruebas nunca escriben memoria
   cmd("STOP");
   std::cout << "OK patrones, retardo, giro independiente y STOP sin escrituras EEPROM\n";
+  // Perfil experimental completo en RAM, incluso con una receta distinta.
+  prep();
+  station(4);
+  const int escriturasExp = EEPROM.escrituras;
+  const float corteGuardado = m.dosis.perfiles[0].corte;
+  const int sentidoGuardado = m.dosis.perfiles[0].direccion;
+  Serial.log.clear();
+  cmd("DOSIF EXP 17 3 1 25 20 1 100 20 10 0 1 90 0 1 300 200 500 200"); // otra estacion
+  assert(m.etapa == IDLE && m.dosis.idExperimento == 0);
+  cmd("DOSIF EXP 17 4 1 25 20 1 100 20 10 0 1 90 0 1 300 200 500 200");
+  assert(m.etapa == MANUAL_DOSIS && m.dosis.idExperimento == 17);
+  assert(m.dosis.enCurso.corte == 20 && m.dosis.enCurso.pwm == 90);
+  assert(m.dosis.perfiles[0].corte == corteGuardado && m.dosis.perfiles[0].direccion == sentidoGuardado);
+  bool colaExp = false;
+  uint32_t finExp = msNow + 20000;
+  while (m.etapa == MANUAL_DOSIS && msNow < finExp) {
+    if (msNow % 500 == 0) m.heartbeat();
+    if (m.dosis.fase == D_FEED || m.dosis.fase == D_TAIL || m.dosis.fase == D_SETTLE)
+      hxRaw = 11000 + 100L * std::min(m.dosis.eje.emitidos, uint32_t(25));
+    tick();
+    if (m.dosis.fase == D_TAIL) {
+      colaExp = true;
+      assert(m.dosis.ganancia >= 20 && pwmPins[Pines::AG_PWM] == 0);
+    }
+  }
+  if (m.etapa != IDLE) std::cerr << Serial.log << "\n";
+  assert(colaExp && m.etapa == IDLE && m.dosis.idExperimento == 0);
+  assert(Serial.log.find("EXP START 17") != std::string::npos);
+  assert(Serial.log.find("EXP DATA 17") != std::string::npos);
+  assert(Serial.log.find("EXP CUT 17") != std::string::npos);
+  assert(Serial.log.find("EXP END 17 1 1") != std::string::npos);
+  assert(EEPROM.escrituras == escriturasExp);
+  expectOff();
+  // Cancelar y perder estación: no informar masa final estable y no escribir EEPROM.
+  cmd("DOSIF EXP 18 4 2 25 25 1 25 0 10 0 -1 90 0 1 300 200 500 200");
+  assert(m.etapa == MANUAL_DOSIS);
+  cmd("STOP");
+  assert(Serial.log.find("EXP END 18 4 0") != std::string::npos);
+  expectOff();
+  advance(1300);
+  cmd("ARM");
+  cmd("DOSIF EXP 19 4 2 25 25 1 25 0 10 0 -1 90 0 1 300 200 500 200");
+  assert(m.etapa == MANUAL_DOSIS);
+  station(0);
+  assert(m.etapa == FALLO && !m.armado);
+  assert(Serial.log.find("EXP END 19 3 0") != std::string::npos);
+  assert(EEPROM.escrituras == escriturasExp);
+  expectOff();
+  cmd("STOP");
+  prep();
+  station(4);
+  const int escriturasVueltas = EEPROM.escrituras;
+  cmd("DOSIF EXP 20 4 2 25 25 1 20 0 10 0 1 90 0 1 300 200 500 200");
+  assert(m.etapa == MANUAL_DOSIS);
+  finExp = msNow + 15000;
+  while (m.etapa == MANUAL_DOSIS && msNow < finExp) {
+    if (msNow % 500 == 0) m.heartbeat();
+    if (m.dosis.fase == D_FEED || m.dosis.fase == D_SETTLE)
+      hxRaw = 11000 + 100L * m.dosis.eje.emitidos;
+    tick();
+  }
+  assert(m.etapa == FALLO && !m.armado);
+  assert(Serial.log.find("EXP END 20 2 1 20") != std::string::npos);
+  assert(EEPROM.escrituras == escriturasVueltas);
+  expectOff();
+  cmd("STOP");
+  std::cout << "OK ensayo temporal GIW, telemetria, cancelacion y estacion perdida\n";
   // Ambas copias inválidas: no permitir ARM con polaridad desconocida.
   EEPROM.datos[Memoria::direccion(Memoria::CARRO, 0)] = 0;
   EEPROM.datos[Memoria::direccion(Memoria::CARRO, 1)] = 0;

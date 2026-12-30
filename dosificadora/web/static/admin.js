@@ -12,6 +12,9 @@ const agFields = ["agDirection", "agPwm", "agMode", "duration", "agInterval", "a
 const draftsMotor = new Map();
 const draftsDose = new Map();
 let doseCache = [null, null, null], loadedDose = null, loadedDoseSpr = null, activeTab = "general", feedbackAction = null;
+const expFields = ["expMode", "expTarget", "expCut", "expTolerance", "expLimit", "expTail", "expPrime"];
+const expDrafts = new Map();
+let expChannel = 0, expError = "", expHistSignature = "", expTraceSignature = "";
 const doseFields = ["doseMode", "doseTarget", "doseCut", "doseTolerance", "doseLimit", "doseTail", "doseSpeed", "dosePrime"];
 const saveActions = ["calibrar", "guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "aplicar_perfil"];
 const motorFields = ["direction", "agDirection", "agPwm", "agMode", "duration",
@@ -77,6 +80,8 @@ function closeSession(message=""){
   agError = "";
   draftsMotor.clear();
   draftsDose.clear();
+  expDrafts.clear(); expError = expHistSignature = expTraceSignature = "";
+  expChannel = num("channel"); resetExpFields();
   doseCache = [null, null, null];
   loadedDose = null;
   loadedDoseSpr = null;
@@ -352,6 +357,168 @@ $("reloadDose").addEventListener("click", ()=>{
 });
 for (const id of doseFields) $(id).addEventListener("change", actualizarDosis);
 
+// El banco experimental toma el borrador de los motores, pero tiene sus
+// propios límites de masa y nunca envía CFG ni altera el perfil guardado.
+function resetExpFields(){
+  const defaults = ["1","25","25","1","","0","1"];
+  expFields.forEach((id,i)=>$(id).value=defaults[i]);
+}
+function experimentData(){
+  const m=motorDatos(), modo=num("expMode"), target=num("expTarget");
+  return {canal:m.canal, spr:m.spr, modo_dosis:modo, objetivo_g:target,
+    corte_g:modo===1?num("expCut"):target, tolerancia_g:num("expTolerance"),
+    limite_pasos:modo===1?Math.round(num("expLimit")*m.spr):m.pasos,
+    cola_pasos:modo===1?Math.round(num("expTail")*m.spr):0,
+    velocidad_pps:m.pps, previos:num("expPrime"), dir_tornillo:m.dir_tornillo,
+    dir_agitador:m.dir_agitador, pwm:m.pwm, modo:m.modo, on_ms:m.on_ms,
+    pausa_ms:m.pausa_ms, intervalo_ms:m.intervalo_ms};
+}
+function actualizarExperimento(){
+  const giw=num("expMode")===1;
+  for(const id of ["expCut","expLimit","expTail"]) $(id).disabled=!giw;
+  const p=experimentData();
+  put("expPreview", axes[p.canal] + " · " + p.spr + " pasos/vuelta · " +
+    p.velocidad_pps + " pasos/s · PWM " + p.pwm + " · " +
+    (p.limite_pasos>0 ? p.limite_pasos+" pulsos de alimentación" : "define el límite de alimentación") +
+    (giw ? " · cola "+p.cola_pasos+" pulsos" : "") +
+    " · previa "+p.previos+" ciclos");
+}
+for(const id of [...expFields,...motorFields]) $(id).addEventListener("input", actualizarExperimento);
+for(const id of expFields) $(id).addEventListener("change", actualizarExperimento);
+$("expCopy").addEventListener("click", ()=>{
+  const d=doseDatos();
+  const vals={expMode:d.modo_dosis, expTarget:d.objetivo_g, expCut:d.corte_g,
+    expTolerance:d.tolerancia_g, expLimit:$("doseLimit").value,
+    expTail:$("doseTail").value, expPrime:d.previos};
+  for(const [id,v] of Object.entries(vals)) $(id).value=v==null?"":String(v);
+  if(d.modo_dosis===2 && num("doseLimit")>0) $("revs").value=$("doseLimit").value;
+  // El experimento usa las vueltas editadas y los pasos/vuelta del borrador.
+  actualizarExperimento();
+  expError="";
+  put("notice","Parámetros copiados al banco experimental. No se ha guardado ni iniciado nada.");
+});
+$("expReuse").addEventListener("click", ()=>{
+  const a=last?.experimento;
+  if(!a || ["enviada","en_curso"].includes(a.estado))return;
+  if(num("channel")!==a.canal){
+    $("channel").value=String(a.canal);
+    $("channel").dispatchEvent(new Event("change"));
+  }
+  const p=a.parametros;
+  const campos={direction:p.dir_tornillo,agDirection:p.dir_agitador,agPwm:p.pwm,agMode:p.modo,
+    duration:p.on_ms/1000,agPause:p.pausa_ms/1000,agInterval:p.intervalo_ms/1000,
+    spr:p.spr,pps:p.velocidad_pps,revs:p.limite_pasos/p.spr,
+    expMode:p.modo_dosis,expTarget:p.objetivo_g,expCut:p.corte_g,
+    expTolerance:p.tolerancia_g,expLimit:p.limite_pasos/p.spr,
+    expTail:p.cola_pasos/p.spr,expPrime:p.previos};
+  for(const [id,v] of Object.entries(campos))$(id).value=String(v);
+  expError="";
+  actualizarPatron();actualizarExperimento();
+  put("notice","Parámetros recuperados del ensayo. Puedes editarlos sin guardar ni activar motores.");
+});
+const expPhases=["Reposo","Referencia estable","Agitación previa","Alimentación","Cola sin agitador","Asentamiento","Finalizado","Fallo"];
+const expEstados={enviada:"Esperando confirmación",en_curso:"En curso",ok:"Dentro de tolerancia",
+  fuera_tolerancia:"Fuera de tolerancia",error:"Abortado",cancelado:"Cancelado"};
+const expParameters=["modo_dosis","objetivo_g","corte_g","tolerancia_g","limite_pasos","cola_pasos",
+  "velocidad_pps","previos","dir_tornillo","dir_agitador","pwm","modo","on_ms","pausa_ms","intervalo_ms","spr"];
+const fmtExp=(v,unit="")=>Number.isFinite(v)?v.toFixed(3)+unit:"—";
+function dibujarExperimento(a){
+  const c=$("expChart"), ctx=c.getContext("2d"), w=c.width,h=c.height;
+  ctx.clearRect(0,0,w,h);
+  if(!a)return;
+  const p=a.parametros, samples=a.muestras||[];
+  const values=[0,p.objetivo_g,p.corte_g,...samples.flatMap(s=>[s.ganancia,s.instantanea]).filter(Number.isFinite)];
+  const lo=Math.min(...values)-1, hi=Math.max(...values)+1;
+  const maxMs=Math.max(1000,a.duracion_ms||0,samples.at(-1)?.ms||0);
+  const xx=t=>42+(w-52)*t/maxMs, yy=v=>h-25-(h-38)*(v-lo)/(hi-lo);
+  ctx.lineWidth=1; ctx.font="12px system-ui"; ctx.fillStyle="#a9c0b9";
+  for(let i=0;i<=4;i++){
+    const v=lo+(hi-lo)*i/4, y=yy(v);
+    ctx.strokeStyle="#36514b";ctx.beginPath();ctx.moveTo(42,y);ctx.lineTo(w-10,y);ctx.stroke();
+    ctx.fillText(v.toFixed(1),3,y+4);
+  }
+  for(let i=0;i<=4;i++) ctx.fillText((maxMs*i/4000).toFixed(1)+"s",xx(maxMs*i/4)-12,h-5);
+  ctx.strokeStyle="#a2c7a9";ctx.setLineDash([5,4]);
+  for(const v of (p.modo_dosis===1?[p.objetivo_g,p.corte_g]:[p.objetivo_g])){
+    ctx.beginPath();ctx.moveTo(42,yy(v));ctx.lineTo(w-10,yy(v));ctx.stroke();
+  }
+  if(a.corte){
+    ctx.strokeStyle="#e1be7e";
+    ctx.beginPath();ctx.moveTo(xx(a.corte.ms),12);ctx.lineTo(xx(a.corte.ms),h-25);ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for(const [key,color,width] of [["instantanea","#83c5c2",1],["ganancia","#e1be7e",2.5]]){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+    let pen=false;
+    for(const s of samples){
+      if(!Number.isFinite(s[key])){pen=false;continue;}
+      if(pen)ctx.lineTo(xx(s.ms),yy(s[key]));else ctx.moveTo(xx(s.ms),yy(s[key]));
+      pen=true;
+    }
+    ctx.stroke();
+  }
+}
+function registroCsv(a){
+  const p=a.parametros;
+  return [a.origen,a.id,axes[a.canal],a.estado,...expParameters.map(k=>p[k]),
+    a.corte?.ganancia,a.corte?.pasos,a.corte?.ms,a.masa_final,a.residual_g,a.error_g,a.pasos,
+    a.pasos==null?null:a.pasos/p.spr,a.duracion_ms];
+}
+const expCsvCabecera=["origen","ensayo","eje","estado",...expParameters,"masa_corte_g","pulsos_corte","tiempo_corte_ms",
+  "masa_final_g","masa_residual_g","error_g","pulsos_reportados","vueltas_reportadas","duracion_ms"];
+function enlaceCsv(id, header, rows){
+  const link=$(id);
+  link.hidden=!rows.length;
+  if(!rows.length){link.removeAttribute("href");return;}
+  const csv=[header,...rows].map(r=>r.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
+  link.href="data:text/csv;charset=utf-8,"+encodeURIComponent("\ufeff"+csv);
+}
+function renderExperimento(d){
+  actualizarExperimento();
+  const a=d.experimento, sample=a?.muestras?.at(-1);
+  const activo=["enviada","en_curso"].includes(a?.estado);
+  $("expReuse").disabled=!a||activo;
+  $("expCopy").disabled=!d.conectado;
+  const aviso=expError || (!d.conectado?"Sin telemetría actual.":
+    !d.exp_cap?"Actualiza el firmware Mega para habilitar el banco experimental.":
+    activo?a.mensaje:a?.mensaje || "ARM, vaso detectado, tara y estación del sabor requeridos.");
+  put("expStatus",aviso,expError||!d.conectado||["error","fuera_tolerancia","cancelado"].includes(a?.estado)?"off":a?.estado==="ok"?"on":"");
+  put("expTitle",a?("#"+a.id+" · "+names[a.canal]+" · "+(a.origen==="virtual"?"SIMULACIÓN":"MEGA REAL")+
+    " · "+expEstados[a.estado]):"Sin ensayos registrados","profile-status");
+  put("expPhase",a?((activo?expPhases[sample?.fase]||"Preparando referencia":expEstados[a.estado])+
+    " · objetivo "+a.parametros.objetivo_g+" g"+(a.origen==="virtual"?" · planta ilustrativa: 0,04 g/pulso":"")):"—");
+  put("expGain",fmtExp(sample?.ganancia," g"));
+  put("expFinal",fmtExp(a?.masa_final," g"));
+  put("expAtCut",fmtExp(a?.corte?.ganancia," g"));
+  put("expResidual",fmtExp(a?.residual_g," g"));
+  put("expErrorMass",fmtExp(a?.error_g," g"));
+  const pasos=a?.pasos??sample?.pasos;
+  put("expPulses",Number.isFinite(pasos)?pasos+" / "+fmtExp(pasos/a.parametros.spr):"—");
+  put("expTime",fmtExp((a?.duracion_ms??sample?.ms??NaN)/1000," s"));
+  put("expOutputs",activo&&d.conectado&&sample?"PWM "+sample.pwm+" / "+(sample.tornillo?"STEP ON":"STEP OFF"):"—");
+  const traceKey=JSON.stringify([a?.id,a?.estado,a?.muestras?.length,a?.corte]);
+  if(traceKey!==expTraceSignature){
+    expTraceSignature=traceKey;
+    dibujarExperimento(a);
+    const filas=a&&!activo?(a.muestras.length?a.muestras:[{}]).map(s=>[...registroCsv(a),
+      s.ms,s.fase,s.instantanea,s.ganancia,s.pasos,s.pwm,s.sentido,s.tornillo]):[];
+    enlaceCsv("expDownload",[...expCsvCabecera,"muestra_ms","fase","ganancia_instantanea_g","ganancia_filtrada_g",
+      "pulsos_muestra","pwm_agitador","sentido_agitador","tornillo_activo"],filas);
+  }
+  const hist=d.historial_experimentos||[], histKey=JSON.stringify(hist);
+  if(histKey!==expHistSignature){
+    expHistSignature=histKey;
+    $("expHistory").replaceChildren(...hist.map(e=>{
+      const tr=document.createElement("tr");
+      const vals=["#"+e.id+" "+axes[e.canal],fmtExp(e.parametros.objetivo_g),
+        fmtExp(e.corte?.ganancia),fmtExp(e.masa_final),fmtExp(e.error_g),
+        fmtExp(e.pasos==null?null:e.pasos/e.parametros.spr),expEstados[e.estado]];
+      for(const val of vals){const td=document.createElement("td");td.textContent=val;tr.append(td);}
+      return tr;
+    }));
+    enlaceCsv("expHistoryDownload",expCsvCabecera,hist.map(registroCsv));
+  }
+}
 $("channel").addEventListener("change", ()=>{
   if (loadedChannel !== null)
     draftsMotor.set(loadedChannel, Object.fromEntries(motorFields.map(id=>[id, $(id).value])));
@@ -360,6 +527,13 @@ $("channel").addEventListener("change", ()=>{
     draftsDose.set(loadedDose, {spr:loadedDoseSpr, valores:Object.fromEntries(doseFields.map(id=>[id, $(id).value]))});
   loadedDose = null;
   llenarDosis(num("channel"));
+  expDrafts.set(expChannel,Object.fromEntries(expFields.map(id=>[id,$(id).value])));
+  expChannel=num("channel");
+  resetExpFields();
+  const expDraft=expDrafts.get(expChannel);
+  if(expDraft)for(const id of expFields)$(id).value=expDraft[id];
+  expError="";
+  actualizarExperimento();
 });
 $("reloadMotor").addEventListener("click", ()=>{
   const c = num("channel");
@@ -367,7 +541,7 @@ $("reloadMotor").addEventListener("click", ()=>{
   llenarMotor(c, configCache, false);
   put("notice", "Se cargaron los parámetros reportados. No se ha iniciado ningún motor.");
 });
-for (const id of motorFields) $(id).addEventListener("change", actualizarPatron);
+for (const id of motorFields) $(id).addEventListener("change", ()=>{actualizarPatron();actualizarExperimento();});
 $("ajustarIntervalo").addEventListener("click", ()=>{
   const minimo = intervaloMinimo(motorDatos()) / 1000;
   if (minimo >= .1 && minimo <= 60) $("agInterval").value = String(minimo);
@@ -471,6 +645,7 @@ function render(d){
   renderAjustes(d);
   renderDosis(d);
   renderPruebaAgitacion(d);
+  renderExperimento(d);
   put("source", d.modo === "mega"?"MEGA REAL":"SIMULACIÓN");
   put("connection", live ? (d.modo === "mega"?"Mega conectado · 115200 baudios":"Arduino virtual · datos simulados") : "Telemetría incompleta / sin conexión", live?"on":"off");
   put("armed", e?(e.armado?"ARMADO":"DESARMADO") + " · " + stage[e.etapa]:"Sin datos", "status " + (e?.armado?"on":""));
@@ -513,6 +688,8 @@ function render(d){
       enabled = !bloqueoGuardarTramo(d);
     else if (action === "guardar_perfil")
       enabled = !bloqueoPerfil(d);
+    else if (action === "experimentar")
+      enabled = armed && !!d.exp_cap && !!ir[3-num("channel")] && s.hx && s.vaso && e.tara && w.calibrado;
     else if (action === "probar_dosis")
       enabled = armed && !!d.perfiles_dosis?.[num("channel")]?.modo_dosis &&
         !!ir[3-num("channel")] && s.hx && s.vaso && e.tara;
@@ -521,7 +698,7 @@ function render(d){
         (action !== "aplicar_perfil" || !!cfg?.perfiles?.[num("channel")]);
     else if (["patron", "conjunto"].includes(action)) enabled = armed && !!cfg;
     else if (action === "bomba") enabled = armed && s.hx && s.vaso && ir[4] && e.tara;
-    b.disabled = running || !live || d.guardado?.estado === "pendiente" || d.prueba_agitacion?.estado === "enviada" || !enabled;
+    b.disabled = running || !live || ["enviada","en_curso"].includes(d.experimento?.estado) || d.guardado?.estado === "pendiente" || d.prueba_agitacion?.estado === "enviada" || !enabled;
   }
   selectTab(activeTab);
   pintarFeedback(d);
@@ -571,6 +748,8 @@ function pintarFeedback(d=last){
   if (f && d && estado !== "error" && estado !== "ok" && estado !== "pending"){
     if (!d.conectado && estado === "active"){
       estado = "error";
+    }else if (f.action==="experimentar" && d.experimento && d.experimento.id!==f.prevExp){
+      estado=({enviada:"sent",en_curso:"active",ok:"ok",fuera_tolerancia:"error",error:"error",cancelado:"error"})[d.experimento.estado]||estado;
     }else if (saveActions.includes(f.action) && d.guardado?.accion === f.action && d.guardado.id !== f.prevSave){
       estado = ({pendiente:"sent", ok:"ok", error:"error"})[d.guardado.estado] || estado;
     }else if (agActions.includes(f.action) && d.prueba_agitacion?.accion === f.action && d.prueba_agitacion.id !== f.prevAg){
@@ -604,13 +783,14 @@ async function execute(action, data={}){
   if(!session || (running && action !== "stop"))return;
   running++;
   feedbackAction = {action, canal:data.canal, estado:"pending", t:Date.now(),
-    prevSave:last?.guardado?.id, prevAg:last?.prueba_agitacion?.id};
+    prevSave:last?.guardado?.id, prevAg:last?.prueba_agitacion?.id, prevExp:last?.experimento?.id};
   pintarFeedback(null);
   if (agActions.includes(action)){
     agError = "";
     put("agFeedback", "Enviando prueba al dispositivo…");
   }
-  if (action === "stop") agError = "";
+  if (action === "stop") agError = expError = "";
+  if (action === "experimentar") expError = "";
   try{
     await request("accion", {accion:action, ...data});
     if(token === session){
@@ -635,6 +815,7 @@ async function execute(action, data={}){
       else {
         put("notice", e.message);
         if(action === "guardar_perfil" || action === "probar_dosis") put("doseFeedback", e.message, "off");
+        if(action === "experimentar"){expError=e.message;put("expStatus",e.message,"off");}
       }
     }
   }
@@ -677,6 +858,7 @@ function confirmAction(action, data, opener){
   guardar_carro:["Guardar transporte", "Confirma la polaridad del motor. No iniciará un movimiento. Comprueba la dirección física con las protecciones instaladas antes de preparar pedidos."],
   guardar_tramo:["Guardar tiempo entre sensores", "El nuevo límite será de " + data.tiempo_tramo_s + " s por tramo. Se aplica al próximo viaje; verifica el tiempo real de recorrido y las protecciones."],
   guardar_perfil:["Guardar perfil automático", "Confirma que el objetivo, corte, tolerancia y límites proceden de pruebas calibradas. Se guardarán para el sabor seleccionado; un perfil nuevo usará los giros/patrón de ensayo guardados. No inicia motores."],
+  experimentar:["Iniciar ensayo experimental", "Usa los parámetros editados del tornillo, agitador y banco (no los guardados). Comprueba el vaso, estación, tara y protecciones. No modifica las recetas. Usa PARAR TODO para cancelar."],
   probar_dosis:["Probar dosis guardada", "Confirma la estación, el vaso y las protecciones. El Mega ejecutará el perfil guardado, no los valores sin guardar. Usa PARAR TODO para cancelar."],
   guardar_motor:["Guardar conjunto", "Guarda los ajustes de ensayo de este sabor sin energizar motores. El perfil automático no cambia."],
   aplicar_perfil:["Actualizar perfil automático", "Se copiarán los ajustes ya guardados de giro y agitación al perfil calibrado del sabor. Verifica la dosificación física antes de realizar pedidos."]
@@ -854,6 +1036,19 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
       // No enviar campos del tornillo o del retardo de la prueba conjunta.
       for (const k of ["dir_tornillo", "pasos", "spr", "pps", "retardo_ms"]) delete d[k];
     }
+  }else if(action === "experimentar"){
+    const campos=["spr","pps","agPwm","duration","agPause","agInterval", "expTarget","expTolerance","expPrime",
+      ...(num("expMode")===1?["expCut","expLimit","expTail"]:["revs"])];
+    for(const id of campos){
+      const error=numberError($(id),$(id).value);
+      if(error){expError=error;put("expStatus",error,"off");return;}
+    }
+    d=experimentData();
+    if(d.limite_pasos<1 || d.corte_g>d.objetivo_g || d.tolerancia_g>d.objetivo_g ||
+       d.limite_pasos+d.cola_pasos>1000000 || d.intervalo_ms<intervaloMinimo(d)){
+      expError="Comprueba límites, objetivo, corte, tolerancia y tiempos del patrón.";
+      put("expStatus",expError,"off");return;
+    }
   }else if(action === "guardar_perfil"){
     for(const id of doseFields){
       if(id === "doseMode" || $(id).disabled)continue;
@@ -877,7 +1072,7 @@ document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click"
     d = {canal:num("channel"), sentido:num("direction"), spr:num("spr"),
          pasos:Math.round(num("revs") * num("spr")), pps:num("pps")};
   }
-  if (["armar", "tara", "probar_dosis", ...saveActions].includes(action)){
+  if (["armar", "tara", "probar_dosis", "experimentar", ...saveActions].includes(action)){
     if(action !== "armar")d.confirmar = true;
     confirmAction(action, d, b);
     return;

@@ -1006,3 +1006,20 @@ button.danger:active:not(:disabled) { background: #d84c52; }
     padding: 7px 0 9px;
   }
 }
+
+/* Banco de pruebas: datos del mismo ensayo y exportación local. */
+.experimental { border-color: #9e8250; min-width: 0; }
+.experimental .experiment-results { min-width: 0; border-top: 1px solid #52615a; padding-top: .8rem; }
+.exp-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin: .5rem 0; }
+.exp-metrics > div { background: #132929; border: 1px solid #36514b; border-radius: .45rem; padding: .5rem; }
+.exp-metrics strong { display: block; font-size: 1.1rem; overflow-wrap: anywhere; }
+.exp-metrics small { color: #a9c0b9; }
+#expChart { display: block; width: 100%; height: auto; background: #102425; border: 1px solid #36514b; border-radius: .45rem; }
+.exp-legend-gain { color: #e1be7e; }
+.exp-legend-instant { color: #83c5c2; }
+.exp-legend-target { color: #a2c7a9; }
+.exp-table-wrap { overflow-x: auto; }
+.exp-table { width: 100%; border-collapse: collapse; font-size: .84rem; white-space: nowrap; }
+.exp-table th, .exp-table td { padding: .5rem .4rem; border-bottom: 1px solid #36514b; text-align: left; }
+.exp-export { display: block; color: #e1be7e; padding: .55rem .2rem; text-decoration: underline; }
+.exp-export[hidden] { display: none; }

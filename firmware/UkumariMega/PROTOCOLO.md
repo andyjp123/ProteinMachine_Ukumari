@@ -230,6 +230,39 @@ por encoder. Se conserva la sintaxis básica de mantenimiento, no se simula
 una firma de firmware anterior: `GDOSE` y `FEEDOFF` del banco GIW antiguo
 se sustituyen aquí por perfil y corte local autónomo.
 
+### Ensayo experimental temporal
+
+El firmware anuncia `EXP CAP 1` durante STATUS. Solo las versiones con
+esta capacidad aceptan una prueba de perfil no guardado:
+
+```text
+DOSIF EXP <id> <estacion> <modo> <objetivo_g> <corte_g> <tolerancia_g> <limite_pasos> <cola_pasos> <pps> <previos> <dir_tornillo> <pwm> <modo_ag> <dir_ag> <on_ms> <pausa_ms> <intervalo_ms> <spr>
+```
+
+ID positivo (hasta 2147483647), estaciones 4/3/2, modo 1 GIW o 2 TURNS
+(cola=0). La línea se valida completa, incluyendo perfil, límites físicos,
+patrón, ARM, reposo, heartbeat, IR de la estación, tara y vaso.
+Se ejecuta con una copia temporal de Perfil; no escribe memoria ni inicia
+pedido, transporte o bomba. La dosificación automática también trabaja con
+una copia del perfil reservado. SPR solo convierte pulsos a vueltas en
+la telemetría y no reconfigura el microstepping físico.
+
+```text
+EXP START <id>
+EXP DATA <id> <ms> <fase> <referencia_valida> <ganancia_instantanea_g> <ganancia_filtrada_g> <pulsos> <pwm_ag> <sentido_ag> <eje_activo>
+EXP CUT <id> <ganancia_g> <pulsos> <ms>
+EXP END <id> <resultado> <estable> <ganancia_g> <pulsos> <ms>
+```
+
+DATA se reporta aproximadamente cada 250 ms; fases 1–5: referencia, previa,
+alimentación, cola, asentamiento. Si referencia_valida=0, las ganancias
+no representan una medición válida. CUT registra el instante en que se
+detiene la alimentación activa por masa (GIW). END: 1 dentro de tolerancia,
+2 masa final estable fuera de tolerancia, 3 fallo, 4 cancelación.
+Solo los resultados 1/2 tienen estable=1 y masa final utilizable. El host no
+debe inferir una masa final a partir de una muestra parcial. Cualquier pérdida
+de estación o seguridad corta las salidas y termina el ensayo.
+
 ### Recorrido automático
 
 **Nota:** recorrido probado con Arduino simulado. El modo físico queda en diagnóstico de inicio hasta verificar el pinout y las guardas fijas con paro independiente.

@@ -4,6 +4,7 @@
 Requieren Playwright para Python y Chromium (del sistema o de Playwright).
 No conectan Arduino ni realizan pagos.
 """
+import re
 import shutil
 import unittest
 from threading import Thread
@@ -145,6 +146,28 @@ class AdminTouchTest(unittest.TestCase):
         expect(self.page.locator("#profileSaved")).to_contain_text("SIN CALIBRAR")
         self.page.locator("#channel").select_option("0")
         expect(self.page.locator("#doseCut")).to_have_value("22")
+        self.assertFalse(self.errors)
+
+    def test_banco_experimental_y_exportacion(self):
+        self.page.locator('[data-tab="dosificacion"]').tap()
+        self.page.locator("#sim_ir5").tap()
+        self.page.locator("#sim_ir4").tap()
+        self.page.locator("#sim_vaso").tap()
+        self.page.locator("#expMode").select_option("2")
+        self.edit("expTarget", ["clear", "1", "6"])
+        self.edit("expPrime", ["clear", "0"])
+        self.page.locator("#armBtn").tap()
+        self.page.locator("#confirmAccept").tap()
+        btn = self.page.locator('[data-action="experimentar"]')
+        expect(btn).to_be_enabled()
+        btn.tap()
+        expect(self.page.locator("#confirmPanel")).to_be_visible()
+        self.page.locator("#confirmAccept").tap()
+        expect(self.page.locator("#expTitle")).to_contain_text("Dentro de tolerancia",timeout=12000)
+        expect(self.page.locator("#expFinal")).to_have_text("16.000 g")
+        expect(self.page.locator("#expDownload")).to_have_attribute("href",re.compile("^data:text/csv"))
+        expect(self.page.locator("#expHistory")).to_contain_text("Dentro de tolerancia")
+        self.assertEqual(self.device.perfiles_dosis[0]["modo_dosis"],0)
         self.assertFalse(self.errors)
 
     def test_stop_visible_y_caducidad_real(self):

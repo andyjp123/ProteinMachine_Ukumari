@@ -2,11 +2,12 @@
 from collections import deque
 from copy import deepcopy
 from hmac import compare_digest
-from math import isfinite
+from math import ceil, isfinite
 from secrets import token_urlsafe
 from time import monotonic
 
 from .ciclo import AccionInvalida
+from .experimentos import Experimentos, validar_experimento
 from .configuracion import (
     CAMPOS, cargar_virtual, entero, guardar_virtual, motor_default,
     sentido_agitador, validar_motor, validar_patron,
@@ -26,7 +27,7 @@ PATRONES = ("patron", "conjunto")
 ENSAYOS_AGITADOR = ("agitador", *PATRONES)
 
 
-def comandos(accion, d):
+def comandos(accion, d, id_exp=1):
     """Lista cerrada: no se transmite texto arbitrario recibido del navegador."""
     simples = {"armar": "ARM", "stop": "STOP", "inicio": "HOME", "avance": "FORWARD",
                "retorno": "REVERSE", "bomba": "PUMP", "tara": "DOSIF TARE EMPTY",
@@ -74,6 +75,12 @@ def comandos(accion, d):
         valores = " ".join(f"{p[k]:.6f}" if type(p[k]) is float else str(p[k])
                            for k in DOSIS_CAMPOS)
         return [f"CFG DOSE {4-c} {valores}"]
+    if accion == "experimentar":
+        c = entero(d, "canal", 0, 2)
+        p = validar_experimento(d)
+        valores = " ".join(f"{p[k]:.6f}" if type(p[k]) is float else str(p[k])
+                           for k in PERFIL_CAMPOS)
+        return [f"DOSIF EXP {id_exp} {4-c} {valores} {p['spr']}"]
     if accion == "probar_dosis":
         c = entero(d, "canal", 0, 2)
         if d.get("confirmar") is not True:
@@ -109,7 +116,7 @@ class Telemetria:
     def __init__(self, reloj=monotonic):
         self.reloj = reloj
         self.datos = {"ir": None, "seguridad": None, "masa": None, "estado": None, "act": None, "peso": None}
-        self.datos.update(config=None, tramo=None, **{f"motor{i}": None for i in range(3)},
+        self.datos.update(config=None, tramo=None, exp_cap=None, **{f"motor{i}": None for i in range(3)},
                           **{f"perfil{i}": None for i in range(3)},
                           **{f"dosis{i}": None for i in range(3)})
         self.tiempos = {}
@@ -135,7 +142,11 @@ class Telemetria:
                 self.tiempos.clear()
                 self.evento(linea)
                 return "ready"
-            if linea.startswith("CONFIG:"):
+            if linea == "EXP CAP 1":
+                self.guardar("exp_cap", True)
+            elif linea.startswith("EXP "):
+                pass  # el registro separado procesa las muestras del banco
+            elif linea.startswith("CONFIG:"):
                 f, p, inv = linea.split(":")[1].split(",")
                 factor, pwm, invertir = float(f), int(p), int(inv)
                 if (isfinite(factor) and (factor == 0 or .01 <= abs(factor) <= 1000000)
@@ -231,6 +242,7 @@ class MegaAdmin:
         self._snapshot_error = False
         self._snapshot_proximo = 0
         self.orden_seq = 0
+        self.experimentos = Experimentos(reloj, "mega")
 
     def _guardar_snapshot(self):
         # EEPROM es la autoridad. Este JSON es una copia de lectura y nunca se
@@ -321,12 +333,18 @@ class MegaAdmin:
                 linea = b.decode("ascii", "replace").strip()
                 self._confirmacion_guardado(linea)
                 self._recibir_agitacion(linea)
+                exp_pendiente = self.experimentos.activo and self.experimentos.actual["estado"] == "enviada"
+                self.experimentos.recibir(linea)
+                if exp_pendiente and linea.startswith("ERROR:"):
+                    self.autorizado = self.arm_pendiente = False
+                    self.enviar("STOP")
                 if linea == "ARM OK" and self.arm_pendiente and sesion:
                     self.autorizado = True
                     self.arm_pendiente = False
                 elif linea.startswith("ERROR:") and self.arm_pendiente:
                     self.arm_pendiente = False
                 if self.t.recibir(linea) == "ready":
+                    self.experimentos.terminar("error", "El Mega se reinició durante el ensayo.")
                     # Reinicio/handshake: jamás restaura la autorización anterior.
                     self.autorizado = self.arm_pendiente = False
                     self.enviar("STOP")
@@ -338,8 +356,15 @@ class MegaAdmin:
                 self._resultado_agitacion("error", "No llegó DOSIF BUSY; se solicitó STOP. Revisa el firmware y el enlace.")
                 self.autorizado = self.arm_pendiente = False
                 self.enviar("STOP")
+            if self.experimentos.activo:
+                limite = 2.5 if self.experimentos.actual["estado"] == "enviada" else 310
+                if ahora - self.experimentos.desde >= limite:
+                    self.experimentos.terminar("error", "Sin confirmación de la prueba; STOP solicitado.")
+                    self.autorizado = self.arm_pendiente = False
+                    self.enviar("STOP")
             vivo = self.t.estado()["conectado"]
             if self.online and not vivo:
+                self.experimentos.terminar("error", "Telemetría perdida; STOP solicitado.")
                 self._fin_guardado("error", "Conexión perdida durante el guardado; comprueba los valores al reconectar.")
                 if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
                     self._resultado_agitacion("error", "Conexión perdida durante la prueba del agitador.")
@@ -359,7 +384,8 @@ class MegaAdmin:
                 self.enviar("PING")
                 self.ping = ahora
             self._guardar_snapshot()
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, AccionInvalida) as e:
+            self.experimentos.terminar("error", "Error de conexión durante el ensayo.")
             self._fin_guardado("error", "Error de conexión durante el guardado.")
             if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
                 self._resultado_agitacion("error", "Error de conexión durante la prueba del agitador.")
@@ -375,15 +401,18 @@ class MegaAdmin:
         verificado = d["conectado"] and bool(d["act"]["verificado"])
         return dict(d, modo="mega", autorizado=self.autorizado,
                     pruebas_habilitadas=verificado, guardado=self.guardado,
-                    prueba_agitacion=self.prueba_agitacion)
+                    prueba_agitacion=self.prueba_agitacion, **self.experimentos.estado())
 
     def accion(self, accion, datos):
-        ordenes = comandos(accion, datos)
+        ordenes = comandos(accion, datos, self.orden_seq + 1)
         if accion == "stop":
+            self.experimentos.terminar("cancelado", "STOP solicitado; comprueba las salidas.")
             self.autorizado = self.arm_pendiente = False
             if self.prueba_agitacion and self.prueba_agitacion["estado"] in ("enviada", "aceptada"):
                 self._resultado_agitacion("detenida", "STOP solicitado; comprueba las salidas.")
         if accion != "stop":
+            if self.experimentos.activo:
+                raise AccionInvalida("Hay un ensayo experimental en curso. Usa PARAR TODO.")
             if self._espera_ensayo_ag is not None:
                 raise AccionInvalida("Espera la respuesta del Mega a la prueba del agitador.")
             if self._espera_guardado:
@@ -420,19 +449,25 @@ class MegaAdmin:
                 raise AccionInvalida("Desarma, revisa la celda de carga y retira el vaso.")
             if accion == "tara" and not d["peso"]["calibrado"]:
                 raise AccionInvalida("Define primero el factor de calibración.")
-            if accion == "probar_dosis":
+            if accion in ("probar_dosis", "experimentar"):
                 c = datos["canal"]
                 p = d["perfiles_dosis"][c]
+                if accion == "experimentar" and not d["exp_cap"]:
+                    raise AccionInvalida("Actualiza el firmware Mega para el banco experimental.")
+                if accion == "probar_dosis" and not (p and p["modo_dosis"]):
+                    raise AccionInvalida("Primero configura el perfil del sabor.")
                 e, w, s = d["estado"], d["peso"], d["seguridad"]
-                if not (p and p["modo_dosis"] and d["ir"][3-c] and s["vaso"] and s["hx"]
+                if not (d["ir"][3-c] and s["vaso"] and s["hx"] and w["calibrado"]
                         and e["tara"] and e["etapa"] == 0 and not e["banco"]
                         and not e["dosis"] and not w["tarando"]):
-                    raise AccionInvalida("Requiere perfil guardado, estación del sabor, vaso, tara y reposo.")
+                    raise AccionInvalida("Requiere estación del sabor, vaso, tara y reposo.")
             if accion == "bomba" and not (d["ir"][4] and d["seguridad"]["vaso"] and d["seguridad"]["hx"] and d["estado"]["tara"]):
                 raise AccionInvalida("La bomba requiere estación 5, vaso y pesaje habilitado.")
         for cmd in ordenes:
             self.enviar(cmd)
         self.orden_seq += 1
+        if accion == "experimentar":
+            self.experimentos.iniciar(self.orden_seq, datos["canal"], validar_experimento(datos))
         if accion in (*CONFIGURAR, "calibrar"):
             esperado = {"calibrar": "DOSIF CAL ", "guardar_carro": "CFG CAR OK",
                         "guardar_tramo": "CFG TRAVEL OK"}.get(accion)
@@ -469,6 +504,8 @@ class VirtualAdmin:
         self.config_path = config_path
         self.guardado = None
         self.orden_seq = 0
+        self.experimentos = Experimentos(reloj, "virtual")
+        self.exp_virtual = None
         self.ir = [0, 0, 0, 0, 1]
         self.seg = dict(vaso=1, hx=1)
         self.e = dict(etapa=0, armado=0, banco=0, dosis=0, tara=1)
@@ -531,6 +568,9 @@ class VirtualAdmin:
         self.tramo_auto = False
         self.patron_activo = None
         self.dosis_virtual = None
+        self.exp_virtual = None
+        if self.experimentos.activo:
+            self.experimentos.terminar("error" if mensaje.startswith("ERROR:") else "cancelado", mensaje)
         if self.prueba_agitacion and self.prueba_agitacion["estado"] == "aceptada":
             estado = ("finalizada" if not desarmar else "error" if mensaje.startswith("ERROR:") else "detenida")
             self.prueba_agitacion = dict(self.prueba_agitacion, estado=estado, mensaje=mensaje)
@@ -594,11 +634,60 @@ class VirtualAdmin:
             if not ok:
                 self.e["etapa"] = 10
 
+    def _tick_exp_virtual(self, ahora):
+        # Modelo deliberadamente simple: 0,04 g por pulso. No reproduce el
+        # efecto del PWM, la fluidez ni la inercia de polvo de la máquina.
+        c, p, base, t0 = self.exp_virtual
+        if not (self.ir[3-c] and self.seg["vaso"] and self.seg["hx"] and self.e["tara"]):
+            self.detener("ERROR: vaso, HX711 o estación ausente")
+            self.e["etapa"] = 10
+            return
+        ms = int(round((ahora - t0)*1000))
+        referencia_ms = 500
+        pre = p["previos"] * p["intervalo_ms"]
+        alimentacion_ms = referencia_ms + pre
+        giw = p["modo_dosis"] == 1
+        gpp = .04
+        objetivo_pasos = ceil(p["objetivo_g"]/gpp)
+        corte_pasos = ceil(p["corte_g"]/gpp) if giw else p["limite_pasos"]
+        alcanza_corte = giw and corte_pasos <= p["limite_pasos"]
+        total = (min(objetivo_pasos, corte_pasos+p["cola_pasos"]) if alcanza_corte
+                 else p["limite_pasos"])
+        pasos = min(total, int(max(0, ms-alimentacion_ms)*p["velocidad_pps"]/1000))
+        ganancia = pasos*gpp
+        corte_hecho = alcanza_corte and pasos >= corte_pasos
+        if corte_hecho:
+            self.experimentos.corte(corte_pasos*gpp, corte_pasos,
+                                    alimentacion_ms + ceil(corte_pasos*1000/p["velocidad_pps"]))
+        fase = (1 if ms < referencia_ms else 2 if ms < alimentacion_ms else
+                5 if pasos >= total else 4 if corte_hecho else 3)
+        ag = sentido_agitador(p, ms-referencia_ms) if fase in (2, 3) else 0
+        self.masa = base + ganancia*self.factor/224
+        self.a.update(ag_canal=c if ag else -1, ag_pwm=p["pwm"] if ag else 0, ag_dir=ag,
+                      eje_canal=c, eje_activo=int(fase in (3,4)),
+                      eje_dir=p["dir_tornillo"], pasos=pasos, objetivo=total,
+                      spr=p["spr"], pps=p["velocidad_pps"] if fase in (3,4) else 0)
+        self.experimentos.muestra(ms, fase, fase != 1, ganancia, ganancia, pasos,
+                                 self.a["ag_pwm"], ag, self.a["eje_activo"])
+        if ganancia > p["objetivo_g"] + p["tolerancia_g"] or (giw and not alcanza_corte and pasos >= total):
+            self.detener("ERROR: SOBREDOSIS o LIMITE_ALIMENTACION")
+            self.e["etapa"] = 10
+        elif ms >= alimentacion_ms + ceil(total*1000/p["velocidad_pps"]) + 2500:
+            ok = abs(ganancia-p["objetivo_g"]) <= p["tolerancia_g"]
+            self.experimentos.terminar("ok" if ok else "fuera_tolerancia",
+                                      "Masa simulada estable dentro de tolerancia." if ok else "Masa simulada estable fuera de tolerancia.",
+                                      ganancia, pasos, ms)
+            self.detener("Ensayo virtual finalizado" if ok else "ERROR: MASA_FUERA_TOLERANCIA", not ok)
+            if not ok:
+                self.e["etapa"] = 10
+
     def tick(self, sesion):
         ahora = self.reloj()
-        if self.fin or self.destino is not None or self.dosis_virtual is not None:
+        if self.fin or self.destino is not None or self.dosis_virtual is not None or self.exp_virtual is not None:
             if not sesion or sum(self.ir)>1:
                 self.detener("ERROR: protección de seguridad virtual")
+            elif self.exp_virtual is not None:
+                self._tick_exp_virtual(ahora)
             elif self.dosis_virtual is not None:
                 self._tick_dosis_virtual(ahora)
             elif self.destino is not None:
@@ -631,7 +720,7 @@ class VirtualAdmin:
                     autorizado=bool(self.e["armado"]), pruebas_habilitadas=True,
                     configuracion=dict(self.configuracion(), perfiles=[p["modo_dosis"] for p in self.perfiles_dosis]),
                     perfiles_dosis=deepcopy(self.perfiles_dosis), guardado=self.guardado,
-                    prueba_agitacion=self.prueba_agitacion)
+                    prueba_agitacion=self.prueba_agitacion, exp_cap=True, **self.experimentos.estado())
 
     def accion(self, accion, d):
         if accion == "simular":
@@ -649,11 +738,11 @@ class VirtualAdmin:
                 raise AccionInvalida("Sensor inválido.")
             self.tick(True)
             return
-        ordenes = comandos(accion, d)
+        ordenes = comandos(accion, d, self.orden_seq + 1)
         if accion == "stop":
             self.detener()
             return
-        if self.fin or self.destino is not None or self.dosis_virtual is not None:
+        if self.fin or self.destino is not None or self.dosis_virtual is not None or self.exp_virtual is not None:
             raise AccionInvalida("Hay una prueba en curso.")
         if accion == "armar":
             if sum(self.ir)>1:
@@ -720,6 +809,15 @@ class VirtualAdmin:
                     self.e["etapa"] = 7
                 else:
                     self.destino = None
+            elif accion == "experimentar":
+                c, p = d["canal"], validar_experimento(d)
+                if not (self.e["etapa"] == 0 and self.ir[3-c] and self.seg["vaso"]
+                        and self.seg["hx"] and self.e["tara"]):
+                    raise AccionInvalida("Requiere estación del sabor, vaso, tara y reposo.")
+                self.experimentos.iniciar(self.orden_seq + 1, c, p)
+                self.experimentos.aceptar()
+                self.exp_virtual = (c, p, self.masa, self.inicio)
+                self.e.update(etapa=9, dosis=1)
             elif accion == "probar_dosis":
                 c = d["canal"]
                 p = self.perfiles_dosis[c]

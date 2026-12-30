@@ -368,6 +368,7 @@ void estado() {
     Serial.println(m.dosis.perfiles[c].objetivo, 2);
   }
   estadoTramo();
+  Serial.println(F("EXP CAP 1"));
   if (m.libre()) {
     ajustesEstado();
     for (byte c = 0; c < 3; ++c) estadoPerfil(c);
@@ -493,6 +494,35 @@ void dosif(char **a, byte n) {
     Serial.println(F("DOSIF TARE START"));
     return;
   }
+  // Banco experimental: todos los parámetros viajan en una única orden.
+  // No cambia la EEPROM, el perfil de receta ni los ajustes del motor.
+  if (iguales(a[0], "EXP") && n == 19) {
+    long id, modo, limite, cola, pps, previos, dt, pwm, ma, da, on, pausa, intervalo, spr;
+    byte c;
+    Perfil p;
+    if (entero(a[1], id, 1, 2147483647L) && canal(a[2], c) &&
+        entero(a[3], modo, 1, 2) && decimal(a[4], p.objetivo, 0.1f, 500) &&
+        decimal(a[5], p.corte, 0.01f, 500) && decimal(a[6], p.tolerancia, 0.01f, 500) &&
+        entero(a[7], limite, 1, 1000000) && entero(a[8], cola, 0, 1000000) &&
+        entero(a[9], pps, 1, 1000) && entero(a[10], previos, 0, 10) &&
+        direccion(a[11], dt) && entero(a[12], pwm, 1, 255) &&
+        entero(a[13], ma, 0, 2) && direccion(a[14], da) &&
+        entero(a[15], on, 100, 60000) && entero(a[16], pausa, 200, 30000) &&
+        entero(a[17], intervalo, 100, 120000) && entero(a[18], spr, 1, 10000) &&
+        (modo == GIW || cola == 0)) {
+      p.modo = (ModoDosis)modo; p.limite = limite; p.cola = cola;
+      p.velocidad = pps; p.previos = previos; p.direccion = dt;
+      p.pwm = pwm; p.modoAg = ma; p.dirAg = da; p.on = on;
+      p.pausa = pausa; p.intervaloAg = intervalo;
+      if (m.manualExperimento(c, p, (uint32_t)id)) {
+        pasosVuelta[c] = spr; // conversión de telemetría, no ajuste persistente
+        Serial.print(F("EXP START ")); Serial.println(id);
+        return;
+      }
+    }
+    err(F("EXP_NO_LISTO_O_RANGO"));
+    return;
+  }
   if (iguales(a[0], "DOSE") && n == 2) {
     byte c;
     if (!canal(a[1], c) || !m.manualDosis(c)) {
@@ -604,10 +634,10 @@ void dosif(char **a, byte n) {
 
 // Separa los argumentos de cada línea y despacha las órdenes de nivel máquina.
 void comando(char * line) {
-  char * a[16];
+  char * a[20];
   byte n = 0;
   char * t = strtok(line, " ");
-  while (t && n < 16) {
+  while (t && n < 20) {
     a[n++] = t;
     t = strtok(NULL, " ");
   }
@@ -725,6 +755,7 @@ void loop() {
   if ((uint32_t)(millis() - ultAct) >= 250) {
     ultAct = millis();
     actuadores();
+    m.dosis.muestraExperimento(m.peso);
   }
   if (m.dosis.eje.activo && (uint32_t)(millis() - ultimoContador) >= 200) {
     ultimoContador = millis();

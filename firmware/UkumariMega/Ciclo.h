@@ -81,6 +81,9 @@ class Maquina {
 
   // Registra el fallo, apaga las salidas y exige una nueva autorización.
   void fallo(const __FlashStringHelper * razon) {
+    // Ante fallo de seguridad no se presenta una lectura parcial como masa final.
+    dosis.outputsOff();
+    dosis.finExperimento(3);
     apagarTodo();
     armado = false;
     etapa = FALLO;
@@ -148,6 +151,12 @@ class Maquina {
     cambiar(MANUAL_DOSIS);
     return true;
   }
+  bool manualExperimento(byte c, const Perfil & p, uint32_t id) {
+    if (c >= 3 || !id || !listo() || !sensores.en(4 - c) ||
+        !peso.estable() || !presente() || !dosis.iniciarConPerfil(c, peso, p, id)) return false;
+    cambiar(MANUAL_DOSIS);
+    return true;
+  }
   void iniciarViaje(byte est, Etapa e) {
     if (!carro.mover(est, -1, sensores)) {
       fallo(F("CARRO_NO_DISPONIBLE"));
@@ -179,6 +188,10 @@ class Maquina {
       return;
     }
     banco.tick(dosis);
+    if (etapa == MANUAL_DOSIS && !sensores.en(4 - dosis.canal)) {
+      fallo(F("ESTACION_PERDIDA"));
+      return;
+    }
     if (etapa == DOSIS || etapa == MANUAL_DOSIS) {
       dosis.tick(peso);
       if (dosis.fase == D_FAIL) {

@@ -243,6 +243,59 @@
                   <small id="agFeedback" role="status">Selecciona ARM y una prueba.</small>
                 </div>
               </div>
+              <div class="profile-settings experimental">
+                <h4>Banco experimental · tornillo + agitador + celda de carga</h4>
+                <small>Usa los ajustes editados arriba de giro, pasos/vuelta, velocidad, PWM y patrón. No guarda ni modifica el perfil automático.</small>
+                <div class="button-row">
+                  <button type="button" class="secondary" id="expCopy">Copiar masas y límites del perfil editado</button>
+                </div>
+                <label>Modo de ensayo
+                  <select id="expMode">
+                    <option value="1">Corte gravimétrico (GIW)</option>
+                    <option value="2">Vueltas fijas y medición final</option>
+                  </select>
+                </label>
+                <div class="profile-grid">
+                  <label>Objetivo de comparación (g)<input type="number" inputmode="none" id="expTarget" min="0.1" max="500" step="any" value="25"></label>
+                  <label>Corte del agitador (g)<input type="number" inputmode="none" id="expCut" min="0.01" max="500" step="any" value="25"></label>
+                  <label>Tolerancia (± g)<input type="number" inputmode="none" id="expTolerance" min="0.01" max="500" step="any" value="1"></label>
+                  <label>Límite de alimentación (vueltas)<input type="number" inputmode="none" id="expLimit" min="0.0001" max="1000000" step="any" placeholder="Definir límite"></label>
+                  <label>Cola máxima (vueltas)<input type="number" inputmode="none" id="expTail" min="0" max="1000000" step="any" value="0"></label>
+                  <label>Ciclos de agitación previa<input type="number" inputmode="none" id="expPrime" min="0" max="10" step="1" value="1"></label>
+                </div>
+                <small>En vueltas fijas se utiliza el campo Vueltas del tornillo. En ambos modos el patrón del agitador se repite durante la alimentación después de los ciclos previos; no se usa el retardo del ensayo conjunto ni su número de ciclos.</small>
+                <small id="expPreview">Define los parámetros del ensayo.</small>
+                <button type="button" class="primary" data-action="experimentar">Iniciar ensayo experimental</button>
+                <small id="expStatus" role="status">Requiere ARM, vaso, tara y carro en la estación del sabor.</small>
+                <div class="experiment-results">
+                  <h4>Resultado del último ensayo</h4>
+                  <div id="expTitle" class="profile-status">Sin ensayos registrados</div>
+                  <small id="expPhase">—</small>
+                  <button type="button" class="secondary" id="expReuse" disabled>Reutilizar parámetros del último ensayo</button>
+                  <div class="exp-metrics">
+                    <div><small>Última ganancia filtrada</small><strong id="expGain">—</strong></div>
+                    <div><small>Masa final estable</small><strong id="expFinal">—</strong></div>
+                    <div><small>Masa al corte</small><strong id="expAtCut">—</strong></div>
+                    <div><small>Masa residual</small><strong id="expResidual">—</strong></div>
+                    <div><small>Error respecto al objetivo</small><strong id="expErrorMass">—</strong></div>
+                    <div><small>Pulsos / vueltas</small><strong id="expPulses">—</strong></div>
+                    <div><small>Tiempo del ensayo</small><strong id="expTime">—</strong></div>
+                    <div><small>Salidas comandadas</small><strong id="expOutputs">—</strong></div>
+                  </div>
+                  <canvas id="expChart" width="700" height="200" aria-label="Ganancia de peso del ensayo en función del tiempo"></canvas>
+                  <small><span class="exp-legend-gain">— Ganancia filtrada</span> · <span class="exp-legend-instant">— Instantánea</span> · <span class="exp-legend-target">-- Objetivo / corte</span></small>
+                  <a class="exp-export" id="expDownload" download="ukumari_ensayo.csv" hidden>Descargar muestras y parámetros (CSV)</a>
+                  <h4>Comparación de ensayos</h4>
+                  <small>Últimos 20 resultados durante esta ejecución del servidor. Descarga las muestras antes de comenzar otro ensayo.</small>
+                  <div class="exp-table-wrap">
+                    <table class="exp-table">
+                      <thead><tr><th>Ensayo</th><th>Objetivo</th><th>Corte</th><th>Final</th><th>Error</th><th>Vueltas</th><th>Estado</th></tr></thead>
+                      <tbody id="expHistory"></tbody>
+                    </table>
+                  </div>
+                  <a class="exp-export" id="expHistoryDownload" download="ukumari_comparacion.csv" hidden>Descargar comparación (CSV)</a>
+                </div>
+              </div>
               <div class="settings-save">
                 <div class="button-row">
                   <button class="primary" data-action="guardar_motor">Guardar ajuste del conjunto</button>

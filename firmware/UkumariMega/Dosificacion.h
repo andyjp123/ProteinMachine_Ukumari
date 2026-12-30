@@ -41,6 +41,9 @@ enum FaseDosis : byte {
 class Dosificacion {
   public:
   Perfil perfiles[3];
+  Perfil enCurso; // copia de trabajo: los ensayos nunca modifican perfiles[]
+  uint32_t idExperimento = 0;
+  bool referenciaLista = false;
   Tornillos eje;
   AgitadoresCompartidos agitadores;
   FaseDosis fase = D_IDLE;
@@ -86,25 +89,69 @@ class Dosificacion {
     eje.stop();
     agitadores.stop();
   }
+  // Resultado explícito del banco. Solo una masa final estable es un resultado
+  // válido para comparar experimentalmente; la última lectura no lo sustituye.
+  void finExperimento(byte resultado, bool estable = false) {
+    if (!idExperimento) return;
+    Serial.print(F("EXP END ")); Serial.print(idExperimento);
+    Serial.print(' '); Serial.print(resultado);
+    Serial.print(' '); Serial.print(estable ? 1 : 0);
+    Serial.print(' '); Serial.print(ganancia, 4);
+    Serial.print(' '); Serial.print(eje.emitidos);
+    Serial.print(' '); Serial.println((uint32_t)(millis() - inicio));
+    idExperimento = 0;
+  }
+  void registrarCorte() {
+    if (!idExperimento) return;
+    Serial.print(F("EXP CUT ")); Serial.print(idExperimento);
+    Serial.print(' '); Serial.print(ganancia, 4);
+    Serial.print(' '); Serial.print(eje.emitidos);
+    Serial.print(' '); Serial.println((uint32_t)(millis() - inicio));
+  }
+  // Muestra sincronizada del control, no una reconstrucción del navegador.
+  void muestraExperimento(Pesaje & peso) {
+    if (!idExperimento) return;
+    bool valida = referenciaLista && peso.fresh();
+    Serial.print(F("EXP DATA ")); Serial.print(idExperimento);
+    Serial.print(' '); Serial.print((uint32_t)(millis() - inicio));
+    Serial.print(' '); Serial.print((byte)fase);
+    Serial.print(' '); Serial.print(valida ? 1 : 0);
+    Serial.print(' '); Serial.print(valida ? peso.instant - base : 0.0f, 4);
+    Serial.print(' '); Serial.print(valida ? peso.mediaReciente() - base : 0.0f, 4);
+    Serial.print(' '); Serial.print(eje.emitidos);
+    Serial.print(' '); Serial.print(agitadores.pwmActual);
+    Serial.print(' '); Serial.print(agitadores.sentido);
+    Serial.print(' '); Serial.println(eje.activo ? 1 : 0);
+  }
   void stop() {
     outputsOff();
+    finExperimento(4);
     fase = D_IDLE;
   }
-  void fail(const __FlashStringHelper * motivo) {
+  void fail(const __FlashStringHelper * motivo, bool masaEstable = false) {
     outputsOff();
     fase = D_FAIL;
     Serial.print(F("ERROR: DOSIFICACION "));
     Serial.println(motivo);
+    finExperimento(masaEstable ? 2 : 3, masaEstable);
   }
 
   // Reserva un canal con perfil calibrado y reinicia la ventana de referencia.
   bool iniciar(byte c, Pesaje & peso) {
-    if (ocupada() || eje.activo || !calibrada(c) || !peso.tarado()) return false;
+    if (!calibrada(c)) return false;
+    return iniciarConPerfil(c, peso, perfiles[c]);
+  }
+  bool iniciarConPerfil(byte c, Pesaje & peso, const Perfil & perfil, uint32_t experimento = 0) {
+    if (c >= 3 || ocupada() || eje.activo || !valida(perfil) || !peso.tarado()) return false;
     outputsOff();
     canal = c;
-    porMasa = perfiles[c].modo == GIW;
+    enCurso = perfil;
+    idExperimento = experimento;
+    referenciaLista = false;
+    porMasa = enCurso.modo == GIW;
     desde = inicio = millis();
     ganancia = 0;
+    eje.emitidos = eje.objetivo = 0;
     // Referencia nueva tras agua/transporte y antes de este ingrediente.
     peso.invalidar();
     fase = D_BASE;
@@ -113,7 +160,7 @@ class Dosificacion {
 
   // Calcula la fase de agitación alternada: horario, pausa, antihorario, pausa.
   void agitar(uint32_t now) {
-    const Perfil & p = perfiles[canal];
+    const Perfil & p = enCurso;
     int dir = p.patron().sentido(now - agDesde);
     if (dir == 0) agitadores.stop();
     else agitadores.set(canal, dir, p.pwm);
@@ -121,7 +168,7 @@ class Dosificacion {
 
   // Arranca el tornillo en el sentido fijo configurado y establece el límite de pulsos.
   void comenzarTornillo() {
-    const Perfil & p = perfiles[canal];
+    const Perfil & p = enCurso;
     uint32_t pasos = p.limite + (porMasa ? p.cola: 0);
     if (!eje.start(canal, p.direccion, pasos, p.velocidad)) {
       fail(F("TORNILLO_BUSY"));
@@ -145,7 +192,7 @@ class Dosificacion {
   void tick(Pesaje & peso) {
     if (!ocupada()) return;
     uint32_t now = millis();
-    const Perfil & p = perfiles[canal];
+    const Perfil & p = enCurso;
     if ((uint32_t)(now - inicio) > 300000UL) {
       fail(F("TIMEOUT"));
       return;
@@ -160,6 +207,7 @@ class Dosificacion {
       case D_BASE:
         if (peso.estable()) {
           base = peso.promedio;
+          referenciaLista = true;
           agDesde = now;
           fase = D_PRIME;
           desde = now;
@@ -185,6 +233,8 @@ class Dosificacion {
         }
         // Corte por masa objetivo incluso durante descarga residual.
         if (porMasa && ganancia >= p.objetivo) {
+          outputsOff();
+          registrarCorte();
           asentar(peso);
           break;
         }
@@ -192,6 +242,7 @@ class Dosificacion {
           agitadores.stop();
           eje.limitar(eje.emitidos + p.cola);
           fase = D_TAIL;
+          registrarCorte();
           Serial.print(F("DOSIF D_FEED_OFF "));
           Serial.println(eje.emitidos);
           if (!eje.activo) asentar(peso);
@@ -229,10 +280,11 @@ class Dosificacion {
           ganancia = peso.promedio - base;
           // Se comprueba masa incluso en modo por vueltas; si no cumple, no entregar.
           if (fabs(ganancia - p.objetivo) > p.tolerancia) {
-            fail(F("MASA_FUERA_TOLERANCIA"));
+            fail(F("MASA_FUERA_TOLERANCIA"), true);
             break;
           }
           fase = D_OK;
+          finExperimento(1, true);
           Serial.print(F("DOSIF D_DONE "));
           Serial.print(ganancia, 3);
           Serial.print(' ');

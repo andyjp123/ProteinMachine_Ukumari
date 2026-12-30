@@ -151,6 +151,57 @@ carro en la estación correspondiente y las mismas protecciones de la máquina.
 En el simulador las ganancias de masa son ilustrativas; no predicen el flujo
 físico del polvo.
 
+### Banco experimental: tornillo + agitador + HX711
+
+Dentro de **Dosificación**, elige el conjunto X/Y/Z. Edita el sentido,
+pasos/vuelta y velocidad del tornillo y el sentido, PWM y patrón del agitador
+en los bloques de ensayo. Luego abre **Banco experimental**. Sus parámetros
+de masa son independientes del perfil automático; usa **Copiar masas y
+límites del perfil editado** si quieres partir de ese borrador.
+
+- **Corte gravimétrico (GIW):** objetivo, corte del agitador, tolerancia,
+  límite de vueltas de alimentación, cola máxima y ciclos de agitación previa.
+  Al alcanzarse el corte se apaga el agitador y continúa el tornillo hasta
+  el objetivo o el límite de cola.
+- **Vueltas fijas y medición final:** usa las vueltas del bloque del tornillo;
+  registra la ganancia estable y el error respecto al objetivo. No utiliza
+  corte gravimétrico ni cola, pero mantiene el límite de sobredosis
+  (objetivo + tolerancia) y el resto de protecciones.
+- Ambos modos usan los parámetros de giro, PWM, patrón, pasos/vuelta y
+  pasos/s **editados**, no necesitan una receta calibrada guardada y no
+  escriben EEPROM. El patrón se repite durante la alimentación; la cantidad
+  de ciclos previos se define en el banco, no en el ensayo de agitador aislado.
+
+Con la plataforma tarada, el vaso presente, el carro en la estación del
+sabor y las protecciones comprobadas, activa ARM y confirma **Iniciar ensayo
+experimental**. El firmware obtiene una referencia estable, hace los ciclos
+previos, dispensa y espera la estabilización. La gráfica muestra ganancias
+instantánea y filtrada respecto a la referencia, junto con objetivo y corte;
+se registran pulsos, PWM, sentido, fase y tiempo. Las salidas se reportan
+como comandos, no como giro o caudal medido.
+
+La masa final y el error se muestran solamente si existe una lectura final
+estable, incluso cuando está fuera de tolerancia. El residual medido es
+masa final menos ganancia registrada en el corte GIW. Un fallo de seguridad,
+pérdida de estación/HX711/vaso, STOP o pérdida de enlace no se convierte en
+un resultado válido. Se conservan las comprobaciones del firmware, el
+watchdog y el límite máximo de cinco minutos por ensayo. Tras un fallo,
+comprueba las condiciones y desarma antes de reintentar.
+
+**Reutilizar parámetros del último ensayo** devuelve los parámetros a los
+campos editables sin iniciar ni guardar. La tabla compara hasta 20 resultados
+durante la ejecución del servidor. Descarga **muestras y parámetros (CSV)**
+tras cada prueba para conservar su serie completa; la comparación también
+se puede descargar como CSV. Las muestras y la tabla no se restauran al
+reiniciar el servidor. Para cambiar una receta, utiliza explícitamente los
+controles de guardado y verifica su calibración.
+
+En modo virtual, selecciona la estación con los interruptores IR de
+simulación (solo uno activo). La planta experimental de demostración usa
+0,04 g/pulso; no reproduce la influencia física del PWM, la fluidez o la
+inercia del polvo. Los datos virtuales están identificados y no sirven
+para calibrar la máquina.
+
 ### Recuperación de configuración
 
 El Mega conserva los ajustes y perfiles en EEPROM incluso tras desconexión.

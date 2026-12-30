@@ -15,6 +15,10 @@ function element(id) {
             textContent: "", selectionStart: 0, selectionEnd: 0,
             dataset: {}, listeners: {}, attrs: {}, step: "", min: "", max: "",
             setAttribute(name,value){this.attrs[name]=value;},
+            removeAttribute(name){delete this[name];},
+            replaceChildren(...items){this.children=items;},
+            getContext(){return {clearRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fillText(){},setLineDash(){}};},
+            width:700,height:200,
             addEventListener(type, f) {
       this.listeners[type] = f;
     },
@@ -39,7 +43,7 @@ function element(id) {
   }
   return elements.get(id);
 }
-const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "probar_dosis", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
+const buttons = ["calibrar", "tara", "armar", "velocidad", "guardar_carro", "guardar_tramo", "guardar_motor", "guardar_perfil", "probar_dosis", "experimentar", "agitador", "patron", "conjunto", "tornillo", "aplicar_perfil"].map(action=>{
   const el=element(action);
   el.dataset.action = action;
   return el;
@@ -285,7 +289,50 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(element("agFeedback").textContent, /Mega aceptó/);
   run('renderPruebaAgitacion({conectado:true,act:{ag_canal:-1,ag_pwm:0},prueba_agitacion:{estado:"error",canal:0,mensaje:"Mega: ERROR: TEST_PATRON_RECHAZADO"}})');
   assert.match(element("agFeedback").textContent, /TEST_PATRON_RECHAZADO/);
-  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión, temperaturas, configuración y diagnóstico de agitadores");
+  // Ensayo combinado usa el borrador de los motores, no la EEPROM ni el perfil.
+  element("expCopy").listeners.click();
+  assert.equal(element("expCut").value,"21.5");
+  element("expCut").value="20";
+  element("expLimit").value="4";
+  element("spr").value="400";
+  element("pps").value="300";
+  element("experimentar").listeners.click();
+  assert.equal(element("confirmPanel").hidden,false);
+  element("confirmAccept").listeners.click();
+  await tick();
+  const exp=requests.at(-1).data;
+  assert.equal(exp.accion,"experimentar");
+  assert.equal(exp.corte_g,20);
+  assert.equal(exp.limite_pasos,1600);
+  assert.equal(exp.cola_pasos,200);
+  assert.equal(exp.velocidad_pps,300);
+  assert.equal(exp.pwm,125);
+  assert.equal(exp.dir_agitador,-1);
+  assert.equal(exp.spr,400);
+  assert.equal(exp.confirmar,true);
+  const resultado={id:71,canal:0,origen:"mega",estado:"fuera_tolerancia",mensaje:"Masa final fuera de tolerancia",
+    parametros:exp,masa_final:23,error_g:-2,residual_g:3,pasos:700,duracion_ms:4500,
+    corte:{ganancia:20,pasos:600,ms:3000},
+    muestras:[{ms:3000,fase:4,ganancia:20,instantanea:20.1,pasos:600,pwm:0,sentido:0,tornillo:1}]};
+  run('last={conectado:true,exp_cap:true,experimento:'+JSON.stringify(resultado)+',historial_experimentos:['+JSON.stringify(resultado)+']}; renderExperimento(last); pintarFeedback(last);');
+  assert.equal(element("expFinal").textContent,"23.000 g");
+  assert.equal(element("expResidual").textContent,"3.000 g");
+  assert.equal(element("expErrorMass").textContent,"-2.000 g");
+  assert.equal(element("experimentar").dataset.feedback,"error");
+  assert.match(decodeURIComponent(element("expDownload").href),/ganancia_filtrada_g/);
+  assert.match(decodeURIComponent(element("expHistoryDownload").href),/masa_final_g/);
+  element("expCut").value="19";
+  element("expReuse").listeners.click();
+  assert.equal(element("expCut").value,"20");
+  assert.equal(element("spr").value,"400");
+  // El modo por vueltas usa las vueltas editadas, sin cola.
+  element("expMode").value="2";
+  element("expMode").listeners.change();
+  element("revs").value="1.5";
+  assert.equal(run("experimentData().limite_pasos"),600);
+  assert.equal(run("experimentData().cola_pasos"),0);
+  assert.equal(element("expCut").disabled,true);
+  console.log("OK: sondeo, confirmaciones, teclado, STOP, sesión, temperaturas, configuración y banco experimental");
 })().catch(error=>{
   console.error(error);
   process.exitCode = 1;
